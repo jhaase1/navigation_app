@@ -1,0 +1,5 @@
+opencv-python-headless
+numpy
+yt-dlp
+imageio-ffmpeg
+rapidocr-onnxruntime
