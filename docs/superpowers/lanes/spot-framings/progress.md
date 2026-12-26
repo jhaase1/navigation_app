@@ -6,3 +6,4 @@
   Spike code reverted (`git checkout -- lib/...`); the PC's app settings were backed up
   and restored byte for byte.
 - 2026-12-26 Spec committed. Reviews: Claude reviewers, by John's choice (see spec §Reviews).
+- 2026-12-26 Review round 1 (two Claude reviewers): 2 BLOCKERs (same finding), folded; spec revised. Decision 4 reversed: an unpicked framing fails red, no default.
