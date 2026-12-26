@@ -61,6 +61,32 @@ void main() {
   });
 
   group('PositionManagerDialog — add / edit', () {
+    testWidgets('editing a spot keeps presets for cameras not configured now',
+        (tester) async {
+      // 10.0.9.9 is a camera this machine does not list (a MOCK_RIG build, a
+      // replaced camera). Its preset is never shown and must never be lost;
+      // 10.0.1.12 round-trips through the 1-based dropdown.
+      await PositionStore.saveAll([
+        Position(id: 'choir', name: 'Choir', framings: [
+          Framing(id: 'f1', name: 'Full choir',
+              presets: {'10.0.1.12': 6, '10.0.9.9': 4}),
+        ]),
+      ]);
+      final cam = PanasonicCameraConfig(name: 'Cam 3', ipAddress: '10.0.1.12');
+      addTearDown(cam.dispose);
+      await _open(
+          tester,
+          (_) => PositionManagerDialog(cameras: [cam], onSaved: () {}));
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect((await PositionStore.loadAll()).single.framings.single.presets,
+          {'10.0.1.12': 6, '10.0.9.9': 4});
+    });
+
     testWidgets('Add Position opens the editor', (tester) async {
       await _open(tester, (_) => PositionManagerDialog(onSaved: () {}));
       await tester.tap(find.text('Add Position'));
