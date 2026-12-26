@@ -795,6 +795,47 @@ void main() {
   });
 
   group('ServiceManagerDialog — editor', () {
+    testWidgets('switching a Person step to Framing does not throw',
+        (tester) async {
+      // The Person step sits at a spot with no framings; the Framing spot
+      // dropdown lists only framed spots, so carrying the position over would
+      // hold a value with no matching item.
+      await ServiceStore.saveAll([
+        Service(id: 's1', name: 'Mass', steps: const [
+          ServiceStep(id: 'st1', type: StepType.ministry, positionId: 'ambo'),
+        ]),
+      ]);
+      await _open(
+          tester,
+          (_) => ServiceManagerDialog(
+                positions: [
+                  Position(id: 'ambo', name: 'Ambo'),
+                  Position(id: 'choir', name: 'Choir', framings: [
+                    Framing(id: 'f1', name: 'Full choir', presets: {}),
+                  ]),
+                ],
+                cameras: const [],
+                onSaved: () {},
+              ));
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Framing'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Spot'), findsWidgets);
+
+      // Pins the type-change and save-by-type rules, which the dropdown
+      // guard alone would let slip.
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final step = (await ServiceStore.loadAll()).single.steps.single;
+      expect(step.type, StepType.framing);
+      expect(step.positionId, isNull);
+      expect(step.participantId, isNull);
+    });
+
     testWidgets('Add Service opens the editor', (tester) async {
       await _open(
           tester,

@@ -32,7 +32,10 @@ class ConfigBundle {
   /// as it always was, so its hash (and every machine's clean/dirty state)
   /// is unchanged until a framing exists.
   int get writtenSchemaVersion =>
-      positions.any((p) => p.framings.isNotEmpty) ? 2 : 1;
+      positions.any((p) => p.framings.isNotEmpty) ||
+              services.any((s) => s.steps.any((st) => st.type == StepType.framing))
+          ? 2
+          : 1;
 
   final List<Position> positions;
   final List<Person> people;

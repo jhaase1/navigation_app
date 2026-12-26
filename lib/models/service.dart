@@ -1,4 +1,4 @@
-enum StepType { ministry, macro, shot, block }
+enum StepType { ministry, macro, shot, block, framing }
 
 class Participant {
   final String id;

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navigation_app/models/height_range.dart';
@@ -275,6 +277,37 @@ void main() {
       expect(loaded.presetNames['roland_10.0.1.20']?['1'], 'Opening Prayer');
       expect(loaded.presetNames['10.0.1.10']?['3'], 'Close Up');
       expect(loaded.visibilities['roland_10.0.1.20']?['5'], 'hide');
+    });
+
+    test('framings and framing steps survive export, import and reload',
+        () async {
+      final choir = Position(id: 'choir', name: 'Choir', framings: [
+        Framing(id: 'f1', name: 'Full choir', presets: {'10.0.1.12': 6}),
+        Framing(id: 'f2', name: 'Choir + bells', presets: {'10.0.1.12': 9}),
+      ]);
+      final original = ConfigBundle(
+        schemaVersion: ConfigBundle.currentSchemaVersion,
+        positions: [choir],
+        people: const [],
+        services: [
+          Service(id: 's1', name: 'Mass', steps: const [
+            ServiceStep(
+                id: 'st1',
+                type: StepType.framing,
+                positionId: 'choir',
+                cameraIp: '10.0.1.12'),
+          ]),
+        ],
+      );
+
+      await ConfigBundle.fromJsonValidated(original.toJson())
+          .applyTransactionally();
+      final reloaded = await ConfigBundle.fromStores();
+
+      expect(jsonEncode(reloaded.positions.single.toJson()),
+          jsonEncode(choir.toJson()));
+      expect(reloaded.services.single.steps.single.type, StepType.framing);
+      expect(reloaded.toJson()['schemaVersion'], 2);
     });
 
     test('toJson/fromJson/applyTransactionally/fromStores full round-trip',

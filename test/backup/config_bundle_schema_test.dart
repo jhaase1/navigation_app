@@ -240,6 +240,22 @@ void main() {
       });
     }
 
+    test('a framing step alone is written at schema 2', () {
+      final json = ConfigBundle.fromJsonValidated(valid({
+        'services': [
+          {
+            'id': 's1',
+            'name': 'Mass',
+            'steps': [
+              {'id': 'st1', 'type': 'framing', 'positionId': 'p1',
+                  'cameraIp': '10.0.1.12'}
+            ],
+          }
+        ]
+      })).toJson();
+      expect(json['schemaVersion'], 2);
+    });
+
     test('a framed spot serialises to exactly these bytes', () {
       final p = Position(id: 'p1', name: 'Choir', framings: [
         Framing(id: 'f1', name: 'Full choir', presets: {'10.0.1.12': 6}),
