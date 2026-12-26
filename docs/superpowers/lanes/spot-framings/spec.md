@@ -41,6 +41,10 @@ every framing cue fires that framing's preset for its camera.
    - The app reads 1 or 2.
    - A pull never auto-applies a head written at a lower schema than the local
      content needs; it goes to the conflict surface instead.
+   - **Accepted cost** (plan review): when an upgraded machine deletes its
+     last framing, it writes v1. The other upgraded machines then see that
+     revision as a conflict rather than applying it. Nothing is lost, because
+     "take theirs" applies it.
 6. **No downgrades.** A machine that has run this build is not to be run on an
    older build. That's an operating rule, stated in the PR description; no code
    enforces it.
@@ -68,10 +72,15 @@ every framing cue fires that framing's preset for its camera.
   - Failing loudly matches how the cast already works. It costs one more
     pick in the same pre-Mass routine.
 - **Day-scoped picks with no lease** (offered by both reviewers). A pick would
-  then outlive the cast within the day: the 11 AM, on the same service, would
-  inherit the 9 AM's choir. Different choirs sing those Masses, and nothing
-  would fail. One lifetime for all day-of state is simpler and fails the same
-  way.
+  then outlive a lapsed cast.
+  - The operator fixes the red reader cues, and the choir keeps a pick from
+    earlier in the day without anything failing.
+  - With one lifetime for all day-of state, the pick and the cast always lapse
+    together, and so always fail together.
+  - Where the cast carries over, so does the pick. If the app stays on screen
+    from the 9 AM to the 11 AM, the lease keeps renewing
+    (`lineup_lease.dart:45-46`) and both are kept, visibly. That is today's
+    behaviour for the cast, and it goes in the PR's operating notes.
 - **Always writing schema 2.**
   - Every upgraded machine's local hash would stop matching its recorded v1
     hash. Dirty is `recordedHash != localHash` (`backup_controller.dart:766`),
@@ -111,7 +120,7 @@ every framing cue fires that framing's preset for its camera.
 
 - **Serialisation**
   - `framings` is omitted when empty, so a position with none serialises byte
-    for byte as today. An absent field reads as `[]`.
+    for byte as today. An absent field, or `null`, reads as `[]`.
   - `presets` is required on every framing. It maps a camera IP to a 0-based
     preset index from 0 to 99, the same convention as `Person.positionPresets`.
   - A camera missing from `presets` means "this framing has no shot on that
@@ -178,7 +187,8 @@ under the name field:
   (`service_manager_dialog.dart:483-485`).
 - **No framed spots:** the spot list is empty and the hint reads `No spots
   have framings`.
-- **Changing a step's type:** clears `positionId` and `participantId`.
+- **Changing a step's type** to or from Framing clears `positionId` and
+  `participantId`. Every other change keeps its fields, as today.
 
 **Service tab:**
 - **Panel:** when the selected service references a framed spot (blocks
@@ -210,6 +220,7 @@ under the name field:
     - spot or framings missing → `Missing framing spot`;
     - nothing picked, or the pick names a deleted framing → `No framing picked
       for "<Spot>" for this service`;
+    - no camera on the cue → `<Spot> framing cue has no camera set`;
     - camera not configured → `Camera not found (<ip>)` (existing);
     - no preset for this camera → `<Spot> · <Framing> has no preset for
       <Camera>`;
@@ -336,6 +347,14 @@ cross-family rule, on 2026-12-26 (no Codex, Grok, Kimi or Gemini CLI on this
 machine).
 
 ## Revision log
+
+Plan review round 1 (2026-12-26) changed four things here:
+- decision 5's accepted cost;
+- the day-scope rejection's reasoning;
+- the type-change rule;
+- the null-camera copy and `framings: null`.
+
+Those findings are logged in `plan.md` §Revision log.
 
 Round 1, two cold Claude reviewers (A, B), 2026-12-26. Each line gives the
 severity as filed, what was done, and a receipt.
