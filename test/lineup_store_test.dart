@@ -261,4 +261,46 @@ void main() {
       expect(await LineupStore.load('mass'), isEmpty);
     });
   });
+
+  group('framing picks', () {
+    test('save and load per service, apart from the cast', () async {
+      await LineupStore.save('mass', {'reader1': 'alice'});
+      await LineupStore.saveFramings('mass', {'choir': 'bells', 'band': null});
+
+      expect(await LineupStore.loadFramings('mass'), {'choir': 'bells'});
+      expect(await LineupStore.loadFramings('vespers'), isEmpty);
+      expect(await LineupStore.load('mass'), {'reader1': 'alice'});
+    });
+
+    test('they lapse with the 20-minute lease, cast and all', () async {
+      await LineupStore.save('mass', {'reader1': 'alice'});
+      await LineupStore.saveFramings('mass', {'choir': 'bells'});
+
+      clock = clock.add(const Duration(minutes: 21));
+
+      expect(await LineupStore.loadFramings('mass'), isEmpty);
+      expect(await LineupStore.load('mass'), isEmpty);
+    });
+
+    test('they lapse at 4 AM even inside the lease', () async {
+      clock = DateTime(2026, 10, 4, 3, 55);
+      await LineupStore.saveFramings('mass', {'choir': 'bells'});
+
+      clock = DateTime(2026, 10, 4, 4, 1);
+
+      expect(await LineupStore.loadFramings('mass'), isEmpty);
+    });
+
+    test('an unreadable value loads as nothing and is cleared', () async {
+      SharedPreferences.setMockInitialValues({
+        LineupStore.leaseKey:
+            clock.add(const Duration(minutes: 10)).millisecondsSinceEpoch,
+        '${LineupStore.framingKeyPrefix}mass': 'not json',
+      });
+
+      expect(await LineupStore.loadFramings('mass'), isEmpty);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('${LineupStore.framingKeyPrefix}mass'), isFalse);
+    });
+  });
 }
