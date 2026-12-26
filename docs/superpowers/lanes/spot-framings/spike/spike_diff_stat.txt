@@ -1,0 +1,5 @@
+ lib/models/position.dart                | 34 ++++++++++++-
+ lib/models/service.dart                 |  2 +-
+ lib/widgets/service_manager_dialog.dart |  3 ++
+ lib/widgets/service_tab.dart            | 90 +++++++++++++++++++++++++++++++++
+ 4 files changed, 126 insertions(+), 3 deletions(-)

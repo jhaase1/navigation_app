@@ -1,0 +1,204 @@
+diff --git a/lib/models/position.dart b/lib/models/position.dart
+index 02f240c..8f19a81 100644
+--- a/lib/models/position.dart
++++ b/lib/models/position.dart
+@@ -1,14 +1,44 @@
++// SPIKE — throwaway (lane spot-framings). Reverted before the build.
++class Framing {
++  final String id;
++  final String name;
++  // cameraIp → preset index (0-based)
++  final Map<String, int> presets;
++
++  Framing({required this.id, required this.name, Map<String, int>? presets})
++      : presets = presets ?? {};
++
++  Map<String, dynamic> toJson() => {'id': id, 'name': name, 'presets': presets};
++
++  factory Framing.fromJson(Map<String, dynamic> json) => Framing(
++        id: json['id'] as String,
++        name: json['name'] as String,
++        presets: (json['presets'] as Map<String, dynamic>? ?? {})
++            .map((ip, p) => MapEntry(ip, p as int)),
++      );
++}
++
+ class Position {
+   final String id;
+   final String name;
++  final List<Framing> framings;
+ 
+-  Position({required this.id, required this.name});
++  Position({required this.id, required this.name, List<Framing>? framings})
++      : framings = framings ?? [];
+ 
+-  Map<String, dynamic> toJson() => {'id': id, 'name': name};
++  Map<String, dynamic> toJson() => {
++        'id': id,
++        'name': name,
++        if (framings.isNotEmpty)
++          'framings': framings.map((f) => f.toJson()).toList(),
++      };
+ 
+   factory Position.fromJson(Map<String, dynamic> json) => Position(
+         id: json['id'] as String,
+         name: json['name'] as String,
++        framings: (json['framings'] as List<dynamic>? ?? [])
++            .map((f) => Framing.fromJson(f as Map<String, dynamic>))
++            .toList(),
+       );
+ }
+ 
+diff --git a/lib/models/service.dart b/lib/models/service.dart
+index 5c77e9d..127dabd 100644
+--- a/lib/models/service.dart
++++ b/lib/models/service.dart
+@@ -1,4 +1,4 @@
+-enum StepType { ministry, macro, shot, block }
++enum StepType { ministry, macro, shot, block, framing }
+ 
+ class Participant {
+   final String id;
+diff --git a/lib/widgets/service_manager_dialog.dart b/lib/widgets/service_manager_dialog.dart
+index fdefb3c..4362898 100644
+--- a/lib/widgets/service_manager_dialog.dart
++++ b/lib/widgets/service_manager_dialog.dart
+@@ -563,6 +563,9 @@ class _ServiceManagerDialogState extends State<ServiceManagerDialog> {
+           ],
+         );
+ 
++      case StepType.framing: // SPIKE
++        return const Text("Framing (spike)");
++
+       case StepType.block:
+         final available =
+             _services.where((sv) => sv.id != _editingService?.id).toList();
+diff --git a/lib/widgets/service_tab.dart b/lib/widgets/service_tab.dart
+index c83f53a..dfa1907 100644
+--- a/lib/widgets/service_tab.dart
++++ b/lib/widgets/service_tab.dart
+@@ -99,6 +99,24 @@ class _ServiceTabState extends State<ServiceTab> {
+   // LineupStore so the day's lineup outlives this widget
+   final Map<String, String?> _participantAssignments = {};
+ 
++  // SPIKE: positionId → framingId picked for this service (in memory only).
++  final Map<String, String> _framingPicks = {};
++
++  List<Position> get _referencedFramedPositions {
++    final ids = _flatSteps
++        .where((s) => s.type == StepType.framing && s.positionId != null)
++        .map((s) => s.positionId!)
++        .toSet();
++    return widget.positions
++        .where((p) => ids.contains(p.id) && p.framings.isNotEmpty)
++        .toList();
++  }
++
++  Framing? _pickedFraming(Position p) {
++    final id = _framingPicks[p.id];
++    return p.framings.where((f) => f.id == id).firstOrNull ?? p.framings.first;
++  }
++
+   // A remembered service whose id has not yet appeared in widget.services
+   // (the page loads services asynchronously).
+   String? _pendingServiceId;
+@@ -336,6 +354,7 @@ class _ServiceTabState extends State<ServiceTab> {
+         StepType.ministry => await _fireMinistryStep(s),
+         StepType.macro => await _fireMacroStep(s),
+         StepType.shot => await _fireShotStep(s),
++        StepType.framing => await _fireFramingStep(s),
+         StepType.block => true, // already flattened; should never appear
+       };
+     } finally {
+@@ -468,6 +487,41 @@ class _ServiceTabState extends State<ServiceTab> {
+     }
+   }
+ 
++  Future<bool> _fireFramingStep(_FlatStep s) async {
++    final position =
++        widget.positions.where((p) => p.id == s.positionId).firstOrNull;
++    if (position == null || position.framings.isEmpty) {
++      _fail('Missing framing spot');
++      return false;
++    }
++    final framing = _pickedFraming(position)!;
++    final camera = widget.cameras
++        .where((c) => c.ipController.text == s.cameraIp)
++        .firstOrNull;
++    if (camera == null) {
++      _fail('Camera not found (${s.cameraIp})');
++      return false;
++    }
++    final preset = framing.presets[s.cameraIp];
++    if (preset == null) {
++      _fail('${position.name} · ${framing.name} has no preset for ${camera.name}');
++      return false;
++    }
++    if (!camera.isConnected.value || camera.service == null) {
++      _fail('${camera.name} not connected');
++      return false;
++    }
++    try {
++      final response = await camera.service!.recallPreset(preset);
++      widget.onResponse(
++          '${position.name} (${framing.name}) → ${camera.name}: $response');
++      return true;
++    } catch (e) {
++      _fail('Error: $e');
++      return false;
++    }
++  }
++
+   void _goNext() {
+     final flat = _flatSteps;
+     if (flat.isEmpty) return;
+@@ -513,6 +567,27 @@ class _ServiceTabState extends State<ServiceTab> {
+ 
+         if (service != null && _referencedParticipantIds.isNotEmpty)
+           _buildParticipantAssignmentPanel(),
++        if (service != null)
++          for (final p in _referencedFramedPositions)
++            Padding(
++              padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
++              child: Row(children: [
++                SizedBox(width: 90, child: Text(p.name)),
++                Expanded(
++                  child: DropdownButton<String>(
++                    key: ValueKey('framing-${p.id}'),
++                    isExpanded: true,
++                    value: _pickedFraming(p)!.id,
++                    items: [
++                      for (final f in p.framings)
++                        DropdownMenuItem(value: f.id, child: Text(f.name)),
++                    ],
++                    onChanged: (v) =>
++                        setState(() => _framingPicks[p.id] = v!),
++                  ),
++                ),
++              ]),
++            ),
+ 
+         Expanded(
+           child: service == null
+@@ -748,6 +823,21 @@ class _ServiceTabState extends State<ServiceTab> {
+       case StepType.block:
+         typeIcon = Icons.subdirectory_arrow_right;
+         title += 'Block';
++
++      case StepType.framing:
++        typeIcon = Icons.crop;
++        final position =
++            widget.positions.where((p) => p.id == s.positionId).firstOrNull;
++        final camera = widget.cameras
++            .where((c) => c.ipController.text == s.cameraIp)
++            .firstOrNull;
++        if (position == null || camera == null || position.framings.isEmpty) {
++          title += 'Framing (not set)';
++          hasWarning = true;
++        } else {
++          title += '${position.name}  ·  ${camera.name}';
++          subtitle = _pickedFraming(position)!.name;
++        }
+     }
+ 
+     return Card(
