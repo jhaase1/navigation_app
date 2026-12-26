@@ -189,6 +189,11 @@ with
     }
 ```
 
+In `fromStores` (`config_bundle.dart:230`), add a comment above
+`schemaVersion: currentSchemaVersion,`:
+`// The source of a live bundle is this build; what it is WRITTEN at is
+writtenSchemaVersion.`
+
 Bad `framings` content needs no new code in the bundle:
 - `Position.fromJson` throws `TypeError` or `FormatException`.
 - The existing `guard('positions', ...)` turns that into `malformedRemote`
@@ -213,11 +218,9 @@ In `test/backup/config_bundle_schema_test.dart`:
 
 - [ ] **Step 4: Add the framing tests**
 
-Add `import 'dart:convert';` at the top of
-`test/backup/config_bundle_schema_test.dart`. Also add
-`import 'package:navigation_app/services/position_store.dart';`,
-`import 'package:navigation_app/models/position.dart';` and
-`import 'package:shared_preferences/shared_preferences.dart';`.
+Add `import 'dart:convert';` and
+`import 'package:navigation_app/models/position.dart';` at the top of
+`test/backup/config_bundle_schema_test.dart`.
 
 Then add, inside `main()`:
 
@@ -304,16 +307,29 @@ Then add, inside `main()`:
       });
     }
 
-    test('a malformed import leaves the stores as they were', () async {
-      SharedPreferences.setMockInitialValues({});
-      await PositionStore.saveAll([Position(id: 'keep', name: 'Ambo')]);
-      final file = await importFile(jsonEncode(valid({
-        'positions': [choir('nope')]
-      })));
+    test('a framed spot serialises to exactly these bytes', () {
+      final p = Position(id: 'p1', name: 'Choir', framings: [
+        Framing(id: 'f1', name: 'Full choir', presets: {'10.0.1.12': 6}),
+      ]);
+      expect(
+          jsonEncode(p.toJson()),
+          '{"id":"p1","name":"Choir","framings":[{"id":"f1",'
+          '"name":"Full choir","presets":{"10.0.1.12":6}}]}');
+    });
 
-      await expectLater(ConfigBundle.readFromPath(file.path),
-          throwsKind(BackupFailureKind.malformedRemote));
-      expect((await PositionStore.loadAll()).single.id, 'keep');
+    test('a document without framings is written byte for byte as before', () {
+      // What main wrote before this lane, for a spot, a person and a step.
+      const before = '{"schemaVersion":1,'
+          '"positions":[{"id":"p1","name":"Ambo"}],'
+          '"people":[{"id":"a","name":"Alice","positionPresets":{}}],'
+          '"services":[{"id":"s1","name":"Mass","participants":[],'
+          '"steps":[{"id":"st1","type":"ministry","positionId":"p1",'
+          '"cameraIp":"10.0.1.10"}]}],'
+          '"heightRanges":[],"presetNames":{},"visibilities":{}}';
+      final json = ConfigBundle.fromJsonValidated(
+              jsonDecode(before) as Map<String, dynamic>)
+          .toJson();
+      expect(jsonEncode(json), before);
     });
   });
 ```
@@ -362,7 +378,7 @@ git commit -m "feat(framings): framings on a spot; backup writes schema 2 only w
 **Files:**
 - Modify: `lib/services/backup/backup_service.dart`:
   - `_pull` rule 6, `:205-215`;
-  - `_applyRevision`, `:270-300`.
+  - `_applyRevision`, `:265-297`.
 - Test: `test/backup/backup_service_pull_test.dart`
 
 **Interfaces:**
@@ -453,8 +469,47 @@ Add to `test/backup/backup_service_pull_test.dart`:
   });
 ```
 
+Also add, proving AC 2 ("stores unchanged") through the real apply path
+rather than the parser alone:
+
+```dart
+  for (final (label, body) in <(String, Map<String, dynamic>)>[
+    (
+      'malformed framings',
+      {
+        ...doc('next'),
+        'positions': [
+          {'id': 'next', 'name': 'next', 'framings': 'nope'}
+        ],
+      }
+    ),
+    ('a newer schema', {...doc('next'), 'schemaVersion': 3}),
+  ]) {
+    test('a head with $label is refused and applies nothing', () async {
+      await PositionStore.saveAll([Position(id: 'keep', name: 'Ambo')]);
+      final base = await remotePut(doc('base'));
+      await BackupPointer.save(
+          revisionId: base.id,
+          recordedHash: canonicalHash(doc('base')),
+          targetIdentity: identity);
+      await remotePut(body, parent: base.id);
+
+      await expectLater(
+          service(doc('base')).pull(), throwsA(isA<AppFault>()));
+      expect((await PositionStore.loadAll()).single.id, 'keep');
+    });
+  }
+```
+
 The existing test `a linear descendant with clean local is APPLIED to the
 stores` (`:150`) stays as the proof that v1 over v1 still applies.
+
+**Accepted cost:**
+- An upgraded machine that deletes its last framing writes v1 again.
+- Every other upgraded machine then reports that revision as a conflict
+  instead of auto-applying it.
+- Nothing is lost, because "take theirs" applies it.
+- This is recorded in spec decision 5 and goes in the sweep's Limitations.
 
 - [ ] **Step 3: Run**
 
@@ -478,8 +533,8 @@ fires the wrong framing.
 **Files:**
 - Modify: `lib/services/lineup_store.dart`:
   - key constants near `:25`;
-  - `_expireIfDue`, `:84-98`;
-  - `load`, `:122-133`;
+  - `_expireIfDue`, `:79-94`;
+  - `load`, `:113-130`;
   - `save`, `:149-164`.
 - Test: `test/lineup_store_test.dart`
 
@@ -654,15 +709,16 @@ is why the tab and the editor are one task.
   - `_loadLineup`, `:162-171`;
   - the fire switch, `:335-339`;
   - `build`, `:514-515`;
-  - the tile switch, `:687-756`.
+  - the tile switch, `:687-751`.
 - Modify: `lib/widgets/service_manager_dialog.dart`:
   - `_changeStepType`, `:182-184`;
   - `_saveService`, `:194-206`;
-  - segments, `:440-453`;
-  - `_buildStepFields`, `:476-573`.
+  - segments, `:441-454`;
+  - `_buildStepFields`, `:476-581`.
 - Create: `test/service_tab_framing_test.dart`
 - Test: `test/backup/config_bundle_schema_test.dart`,
-  `test/manager_dialogs_test.dart`
+  `test/config_bundle_test.dart`, `test/manager_dialogs_test.dart`,
+  `test/models_test.dart` (rename only)
 
 **Interfaces:**
 - **Consumes:**
@@ -816,11 +872,13 @@ In `_fireStep`'s switch (`:335-339`), add
       _fail('No framing picked for "${position.name}" for this service');
       return false;
     }
-    final camera = s.cameraIp == null
-        ? null
-        : widget.cameras
-            .where((c) => c.ipController.text == s.cameraIp)
-            .firstOrNull;
+    if (s.cameraIp == null) {
+      _fail('${position.name} framing cue has no camera set');
+      return false;
+    }
+    final camera = widget.cameras
+        .where((c) => c.ipController.text == s.cameraIp)
+        .firstOrNull;
     if (camera == null) {
       _fail('Camera not found (${s.cameraIp})');
       return false;
@@ -967,12 +1025,14 @@ Replace `_changeStepType`:
     setState(() {
       final s = _editingSteps[index];
       if (s.type == newType) return;
+      // A framing cue names a framed spot and no role. Carrying a Person
+      // step's spot or role across that boundary leaves a dropdown holding a
+      // value it does not list. Other switches keep their fields, as before.
+      if (s.type == StepType.framing || newType == StepType.framing) {
+        s.positionId = null;
+        s.participantId = null;
+      }
       s.type = newType;
-      // A Person step's position is rarely a framed spot, and a role means
-      // nothing to a framing cue: carrying either over leaves a dropdown
-      // holding a value it does not list.
-      s.positionId = null;
-      s.participantId = null;
     });
   }
 ```
@@ -1203,6 +1263,7 @@ void main() {
     await fire(tester, 2);
 
     expect(cam1.recalls, isEmpty);
+    expect(cam3.recalls, isEmpty);
     expect(failed, ['Choir · Choir + bells has no preset for Cam 1']);
   });
 
@@ -1303,27 +1364,80 @@ editor', ...)`. It uses that file's existing `_open` helper and the
 
       expect(tester.takeException(), isNull);
       expect(find.text('Spot'), findsWidgets);
+
+      // Pins the type-change and save-by-type rules, which the dropdown
+      // guard alone would let slip.
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final step = (await ServiceStore.loadAll()).single.steps.single;
+      expect(step.type, StepType.framing);
+      expect(step.positionId, isNull);
+      expect(step.participantId, isNull);
     });
 ```
 
-- [ ] **Step 8: Run**
+- [ ] **Step 8: Framings through the stores, and a stale test name**
+
+Add `import 'dart:convert';` to `test/config_bundle_test.dart`. Then add, in
+the group holding `toJson/fromJson/applyTransactionally/fromStores full
+round-trip` (`:280`):
+
+```dart
+    test('framings and framing steps survive export, import and reload',
+        () async {
+      final choir = Position(id: 'choir', name: 'Choir', framings: [
+        Framing(id: 'f1', name: 'Full choir', presets: {'10.0.1.12': 6}),
+        Framing(id: 'f2', name: 'Choir + bells', presets: {'10.0.1.12': 9}),
+      ]);
+      final original = ConfigBundle(
+        schemaVersion: ConfigBundle.currentSchemaVersion,
+        positions: [choir],
+        people: const [],
+        services: [
+          Service(id: 's1', name: 'Mass', steps: const [
+            ServiceStep(
+                id: 'st1',
+                type: StepType.framing,
+                positionId: 'choir',
+                cameraIp: '10.0.1.12'),
+          ]),
+        ],
+      );
+
+      await ConfigBundle.fromJsonValidated(original.toJson())
+          .applyTransactionally();
+      final reloaded = await ConfigBundle.fromStores();
+
+      expect(jsonEncode(reloaded.positions.single.toJson()),
+          jsonEncode(choir.toJson()));
+      expect(reloaded.services.single.steps.single.type, StepType.framing);
+      expect(reloaded.toJson()['schemaVersion'], 2);
+    });
+```
+
+In `test/models_test.dart:168`, rename `'all four StepType values are
+deserializable'` to `'every StepType value is deserializable'`.
+
+- [ ] **Step 9: Run**
 
 Run:
 ```
 flutter analyze
 flutter test test/service_tab_framing_test.dart test/manager_dialogs_test.dart \
-  test/backup/config_bundle_schema_test.dart test/service_tab_test.dart \
+  test/backup/config_bundle_schema_test.dart test/config_bundle_test.dart \
+  test/models_test.dart test/service_tab_test.dart \
   test/service_tab_lineup_test.dart test/service_tab_cue_state_test.dart
 ```
 Expected: `No issues found!`, and all PASS.
 
-- [ ] **Step 9: Commit**
+- [ ] **Step 10: Commit**
 
 ```bash
 git add lib/models/service.dart lib/services/config_bundle.dart \
   lib/widgets/service_tab.dart lib/widgets/service_manager_dialog.dart \
   test/service_tab_framing_test.dart test/manager_dialogs_test.dart \
-  test/backup/config_bundle_schema_test.dart
+  test/backup/config_bundle_schema_test.dart test/config_bundle_test.dart \
+  test/models_test.dart
 git commit -m "feat(framings): framing cues: pick per service, fail loudly when unpicked"
 ```
 
@@ -1331,15 +1445,19 @@ git commit -m "feat(framings): framing cues: pick per service, fail loudly when 
 
 ### Task 5: Edit Position, the framings editor
 
-**Test-policy class:** 3, presentation. A screenshot against the mock rig in
-Task 6. There is no unit test: the data rules it relies on are held by Task 1,
-and its one data-preserving rule (unseen cameras' presets are kept) is plain
-map arithmetic in `_save`. The screenshot shows it.
+**Test-policy class:** 3 presentation (a screenshot in Task 6), plus one
+Class 2 test for the dialog-to-store plumbing. That plumbing:
+- keeps presets for cameras that aren't configured now, which are hidden by
+  design, so no screenshot can show them;
+- converts the 1-based presets shown on screen to the 0-based ones stored.
+
+A mistake in either loses configuration.
 
 **Files:**
 - Modify: `lib/widgets/position_manager_dialog.dart` (state, `_startEditing`,
-  `_save`, `_buildEditor`, constructor)
+  `_save`, `_buildEditor`, constructor, `dispose`)
 - Modify: `lib/widgets/settings_dialog.dart:173-178`
+- Test: `test/manager_dialogs_test.dart`
 
 **Interfaces:**
 - **Consumes:** `Framing`, `generateFramingId()` (Task 1), and
@@ -1371,12 +1489,22 @@ Working state, added to `_PositionManagerDialogState`:
 
 ```dart
   final List<_WorkingFraming> _framings = [];
+  // Every framing-name controller this dialog creates, disposed with it.
+  // Disposing one while its TextField may still be mounted is a framework
+  // error, and the dialog is short-lived, so none is disposed earlier.
+  final List<TextEditingController> _controllers = [];
   Map<String, Map<int, String>> _presetNamesByCamera = {};
   Map<String, Set<int>> _savedPresetsByCamera = {};
   String? _error;
 
   Iterable<String> get _cameraIps =>
       widget.cameras.map((c) => c.ipController.text);
+
+  TextEditingController _controller(String text) {
+    final c = TextEditingController(text: text);
+    _controllers.add(c);
+    return c;
+  }
 ```
 
 `initState` adds `_loadPresetNames(); _loadSavedPresets();`, with:
@@ -1394,49 +1522,48 @@ Working state, added to `_PositionManagerDialogState`:
     }
     if (mounted) setState(() => _presetNamesByCamera = result);
   }
-
-  /// Drops the working framings. Their controllers are disposed after the
-  /// frame, once the fields using them have left the tree: disposing a
-  /// controller a mounted TextField still listens to is a framework error.
-  void _disposeFramings() {
-    final controllers = [for (final f in _framings) f.name];
-    _framings.clear();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final c in controllers) {
-        c.dispose();
-      }
-    });
-  }
 ```
 
-`dispose` disposes them directly, since by then the fields are already gone:
-`for (final f in _framings) { f.name.dispose(); }` before `super.dispose()`.
+`dispose` becomes:
+
+```dart
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    for (final c in _controllers) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+```
 
 `_startEditing` becomes:
 
 ```dart
   void _startEditing(Position position) {
     _nameCtrl.text = position.name;
-    _disposeFramings();
     final shown = _cameraIps.toSet();
-    for (final f in position.framings) {
-      _framings.add(_WorkingFraming(
-        id: f.id,
-        name: TextEditingController(text: f.name),
-        // 1-based, as the dropdown shows them.
-        shown: {
-          for (final ip in shown)
-            ip: f.presets[ip] == null ? null : f.presets[ip]! + 1,
-        },
-        // Cameras not configured right now: never shown, never dropped.
-        unseen: {
-          for (final e in f.presets.entries)
-            if (!shown.contains(e.key)) e.key: e.value,
-        },
-      ));
-    }
     setState(() {
       _error = null;
+      _framings
+        ..clear()
+        ..addAll([
+          for (final f in position.framings)
+            _WorkingFraming(
+              id: f.id,
+              name: _controller(f.name),
+              // 1-based, as the dropdown shows them.
+              shown: {
+                for (final ip in shown)
+                  ip: f.presets[ip] == null ? null : f.presets[ip]! + 1,
+              },
+              // Cameras not configured right now: never shown, never dropped.
+              unseen: {
+                for (final e in f.presets.entries)
+                  if (!shown.contains(e.key)) e.key: e.value,
+              },
+            ),
+        ]);
       _editingPosition = position;
     });
   }
@@ -1477,16 +1604,16 @@ Working state, added to `_PositionManagerDialogState`:
     }
 
     PositionStore.saveAll(newPositions).then((_) => widget.onSaved());
-    _disposeFramings();
     setState(() {
       _positions = newPositions;
+      _framings.clear();
       _editingPosition = null;
     });
   }
 ```
 
 The Cancel button's `onPressed` becomes
-`() { _disposeFramings(); setState(() => _editingPosition = null); }`. The
+`() => setState(() { _framings.clear(); _editingPosition = null; })`. The
 dialog's `SizedBox(width: 380, ...)` becomes
 `width: _editingPosition == null ? 380 : 520`.
 
@@ -1538,11 +1665,7 @@ dialog's `SizedBox(width: 380, ...)` becomes
                         ),
                         IconButton(
                           icon: const Icon(Icons.delete, color: Colors.red),
-                          onPressed: () {
-                            setState(() => _framings.remove(f));
-                            WidgetsBinding.instance.addPostFrameCallback(
-                                (_) => f.name.dispose());
-                          },
+                          onPressed: () => setState(() => _framings.remove(f)),
                         ),
                       ],
                     ),
@@ -1575,7 +1698,7 @@ dialog's `SizedBox(width: 380, ...)` becomes
           TextButton.icon(
             onPressed: () => setState(() => _framings.add(_WorkingFraming(
                   id: generateFramingId(),
-                  name: TextEditingController(),
+                  name: _controller(''),
                   shown: {for (final ip in _cameraIps) ip: null},
                   unseen: {},
                 ))),
@@ -1619,16 +1742,51 @@ class _WorkingFraming {
       ),
 ```
 
-- [ ] **Step 2: Run**
+- [ ] **Step 2: The plumbing test**
+
+Add to `test/manager_dialogs_test.dart`, in the `PositionManagerDialog` groups.
+The file already imports `PanasonicCameraConfig`, `Position` and
+`PositionStore`.
+
+```dart
+    testWidgets('editing a spot keeps presets for cameras not configured now',
+        (tester) async {
+      // 10.0.9.9 is a camera this machine does not list (a MOCK_RIG build, a
+      // replaced camera). Its preset is never shown and must never be lost;
+      // 10.0.1.12 round-trips through the 1-based dropdown.
+      await PositionStore.saveAll([
+        Position(id: 'choir', name: 'Choir', framings: [
+          Framing(id: 'f1', name: 'Full choir',
+              presets: {'10.0.1.12': 6, '10.0.9.9': 4}),
+        ]),
+      ]);
+      final cam = PanasonicCameraConfig(name: 'Cam 3', ipAddress: '10.0.1.12');
+      addTearDown(cam.dispose);
+      await _open(
+          tester,
+          (_) => PositionManagerDialog(cameras: [cam], onSaved: () {}));
+      await tester.tap(find.byIcon(Icons.edit));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect((await PositionStore.loadAll()).single.framings.single.presets,
+          {'10.0.1.12': 6, '10.0.9.9': 4});
+    });
+```
+
+- [ ] **Step 3: Run**
 
 Run: `flutter analyze && flutter test test/manager_dialogs_test.dart test/settings_dialog_test.dart`
 Expected: `No issues found!`, and all PASS. Existing `PositionManagerDialog`
 tests still compile, because `cameras` is optional.
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
-git add lib/widgets/position_manager_dialog.dart lib/widgets/settings_dialog.dart
+git add lib/widgets/position_manager_dialog.dart lib/widgets/settings_dialog.dart \
+  test/manager_dialogs_test.dart
 git commit -m "feat(framings): edit a spot's framings in Manage Positions"
 ```
 
@@ -1688,8 +1846,16 @@ Append to `progress.md`:
 - the sweep results, with the counts;
 - a `## Limitations` section naming every acceptance criterion not fully met,
   or `None`;
-- the no-downgrade operating rule (spec decision 6), worded for the PR
-  description.
+- the PR description's operating notes:
+  - **No downgrades** (spec decision 6). A machine that has had framings is
+    never run on an older build.
+  - **Deleting the last framing** makes the other upgraded machines report
+    the next sync as a conflict. Choose "take theirs".
+  - **A pick lives exactly as long as the cast.** If the app stays on screen
+    from the 9 AM to the 11 AM, both the cast and the framing picks carry
+    over, visibly. Re-check them before the next Mass.
+  - **PR #45 (preview on the cued camera):** whichever of the two merges
+    second makes framing cues preview their camera like shot cues.
 
 ```bash
 git add docs/superpowers/lanes/spot-framings/screenshots docs/superpowers/lanes/spot-framings/progress.md
@@ -1720,3 +1886,56 @@ Hand to John. **The push and the merge are his.**
 | AC 3–7 | 4 (lineup half of AC 6: 3) |
 | AC 8 | 2 |
 | AC 9 | 6 |
+
+## Revision log
+
+Plan review round 1, two cold Claude reviewers (A, B), 2026-12-26. Neither
+filed a BLOCKER. Each line gives the severity as filed, what was done, and a
+receipt.
+
+- **A MAJOR / B MAJOR, the editor's promise to keep unseen cameras' presets
+  had no proof.** A screenshot cannot show hidden data, and `LEARNED.md` says a
+  MOCK_RIG build ignores saved cameras.
+  - Done: Task 5 gains a Class 2 plumbing test (unseen preset kept, and the
+    1-based to 0-based round trip).
+- **A MINOR 2 / B MINOR 3, the "stores unchanged" test was vacuous.**
+  `readFromPath` only parses (`config_bundle.dart:387-410`).
+  - Done: replaced in Task 2 by pulls of a malformed head and a v3 head
+    through `_applyRevision`, asserting the stores.
+- **A MINOR 1 / B MINOR 2, the pull guard false-conflicts when the last
+  framing is deleted.**
+  - Done: accepted as a cost in spec decision 5, plus PR notes and
+    Limitations.
+  - B's alternative, keying the guard on revision metadata
+    (`drive_backup_target.dart:71`), was rejected: it changes the target
+    metadata contract for a rare, lossless case.
+- **A MINOR 3 / B MINOR 4, AC 1 wasn't proven through the stores or pinned as
+  bytes** (`verification.md` Class 1 asks for goldens).
+  - Done: a store round trip of framings and framing steps in Task 4 Step 8,
+    plus two goldens in Task 1 (a framed `Position`, and a whole v1 document
+    unchanged).
+- **A MINOR 4, the editor guard test didn't pin the type-change or save
+  rules.** Done: it now saves and asserts the stored step.
+- **A MINOR 5, editor AC 7 (deleted spot).** Covered by the value guard
+  `framed.any(...)`. The guard test proves the "not listed" path, and a
+  deleted spot is the same path (no item). No separate test.
+- **B MINOR 5, the 11 AM can inherit the 9 AM's pick while the screen stays
+  on.**
+  - Confirmed at `lineup_lease.dart:45-46`; the cast behaves the same way.
+  - Done: spec §Rejected reworded, and it's in the PR notes. No behaviour
+    change.
+- **B MINOR 6, the type change wiped fields on every switch.** Done: fields
+  are now cleared only across the Framing boundary (Task 4 Step 5). Spec
+  updated.
+- **NITs**
+  - Done:
+    - a null-camera copy string;
+    - `cam3.recalls` asserted in the AC 5 test;
+    - the `models_test.dart:168` rename;
+    - a comment on `fromStores`'s version;
+    - line references corrected;
+    - the PR #45 note added to Task 6.
+  - Simpler controller lifecycle (B NIT 10): adopted. Controllers are disposed
+    only in `dispose()`.
+  - `framings: null` reads as absent: declined, kept. The spec now says absent
+    or `null` is `[]`.
