@@ -1,0 +1,80 @@
+diff --git a/lib/widgets/operator_panel.dart b/lib/widgets/operator_panel.dart
+index 7ceb4ed..1a4bd59 100644
+--- a/lib/widgets/operator_panel.dart
++++ b/lib/widgets/operator_panel.dart
+@@ -196,6 +196,22 @@ class _OperatorPanelState extends State<OperatorPanel> {
+     }
+   }
+ 
++  // SPIKE (throwaway): per-operator Roland rows, keyed by operator name.
++  static const _spikeLayouts = <String, List<List<int>>>{
++    'Basic': [
++      [1, 6, 11, 16],
++      [2, 3, 4],
++      [21, 22],
++    ],
++    'Advanced': [
++      [1, 7, 8, 9],
++      [6, 12, 13, 14],
++      [11, 17, 18, 19],
++      [16, 2, 3, 4],
++      [21, 22],
++    ],
++  };
++
+   List<int> _visibleIndices(ControllableDevice device) {
+     final allowed = widget.operator.items[device.storageKey];
+     final base = allowed == null
+@@ -290,13 +306,33 @@ class _OperatorPanelState extends State<OperatorPanel> {
+                       const spacing = 4.0;
+                       const maxCols = 5;
+                       const maxRows = 5;
+-                      final cols = _optimalCols(
+-                        indices.length,
+-                        constraints.maxWidth,
+-                        constraints.maxHeight,
+-                        spacing,
+-                      ).clamp(1, maxCols);
+-                      final totalRows = (indices.length / cols).ceil();
++                      // SPIKE (throwaway): hard-coded per-operator rows.
++                      final spikeRows = device.storageKey.startsWith('roland_')
++                          ? _spikeLayouts[widget.operator.name]
++                          : null;
++                      final List<List<int>> rows;
++                      final int cols;
++                      if (spikeRows != null) {
++                        final shown = indices.toSet();
++                        rows = [
++                          for (final r in spikeRows)
++                            if (r.where(shown.contains).isNotEmpty)
++                              r.where(shown.contains).toList(),
++                        ];
++                        cols = rows.fold(1, (m, r) => r.length > m ? r.length : m);
++                      } else {
++                        cols = _optimalCols(
++                          indices.length,
++                          constraints.maxWidth,
++                          constraints.maxHeight,
++                          spacing,
++                        ).clamp(1, maxCols);
++                        rows = [
++                          for (var s = 0; s < indices.length; s += cols)
++                            indices.sublist(s, (s + cols).clamp(0, indices.length)),
++                        ];
++                      }
++                      final totalRows = rows.length;
+                       final bw =
+                           (constraints.maxWidth - (cols - 1) * spacing) / cols;
+                       final bh =
+@@ -308,10 +344,7 @@ class _OperatorPanelState extends State<OperatorPanel> {
+                           controller: _scrollController,
+                           child: Column(
+                             children: List.generate(totalRows, (row) {
+-                              final start = row * cols;
+-                              final end =
+-                                  (start + cols).clamp(0, indices.length);
+-                              final rowItems = indices.sublist(start, end);
++                              final rowItems = rows[row];
+                               return Padding(
+                                 padding:
+                                     EdgeInsets.only(top: row == 0 ? 0 : spacing),
