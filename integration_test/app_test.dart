@@ -112,6 +112,10 @@ Future<void> main() async {
         ]),
       });
     });
+    // Each test calls app.main(), which exits the whole process if the
+    // single-instance lock is still held from the test before. Without this
+    // the second live test dies as "did not complete", with no error.
+    tearDown(SingleInstance.releaseForTest);
 
     testWidgets('firing a macro reaches the switcher', (tester) async {
       _useLargeWindow(tester);
