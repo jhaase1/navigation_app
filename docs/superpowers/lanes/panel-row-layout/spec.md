@@ -159,8 +159,10 @@ Consequences, stated so nobody is surprised:
 6. **Fires the labeled macro (Class 3 manual receipt, with AC5).** Pressing at
    least three buttons in the imported layout fires their macros (inspector
    `lastMacro`).
-7. **Deliverable.** Two files: Daniel's Dec 20 prod export with `rows` added,
-   and its mock-rig twin. A check script confirms for each: `ConfigBundle.parse`
+7. **Deliverable.** Two files: `nav_config_20261227_operators-and-pip-names.json`
+   (Daniel's Dec 20 prod export with the Basic/Advanced operators, pip names
+   and 21/22 visibility already applied) with `rows` added, and its mock-rig
+   twin. Before prod import, re-check against a fresh prod export (plan Task 6). A check script confirms for each: `ConfigBundle.parse`
    accepts it; every `rows` key equals `roland_<rolandIp>` from the same file;
    every row index is in `items` for that key. Exact arrays:
    - Basic (`default`): `[[1,6,11,16],[2,3,4],[21,22]]`
@@ -209,3 +211,4 @@ Reviewers R1, R2: cold Claude subagents, 2026-12-28. R1 `BLOCKERS: 0`, R2 `BLOCK
 - R1 MINOR — constructor default. **Fixed**: `const {}` stated.
 - R2 MINOR — AC3 on a generic operator. **Fixed**: AC3 runs on Default.
 - R2 MINOR — narrow window / >5 rows. **Partly**: AC5 adds a narrow-window screenshot; >5 rows scroll as today. No minimum width added; the screenshot decides whether one is needed.
+- Plan review (R1, R2, 2026-12-28) — AC7 named the raw Dec 20 export as the source; the arrays only fit the edited Dec 27 file, and a stale snapshot would replace newer prod data on import. **Fixed**: source named; fresh-export check added to the plan's hand-off.

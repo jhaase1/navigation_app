@@ -49,10 +49,82 @@ both.
 
 ---
 
+### Task 0: Preflight (before any test run)
+
+**Why:** `SingleInstance` holds an exclusive lock on
+`<systemTemp>/navigation_app.lock` (`lib/services/backup/single_instance.dart:19-21`).
+While **any** copy of the app runs, `test/backup/startup_test.dart`'s
+`SingleInstance` tests fail (`Expected: true / Actual: <false>`, 4 failures) —
+not a regression. And a running exe in this worktree's `build\` blocks
+`flutter run` from overwriting it.
+
+- [ ] **Step 1: Find running copies**
+
+```powershell
+Get-Process navigation_app -ErrorAction SilentlyContinue | Select-Object Id, Path
+```
+
+A process whose `Path` is under
+`C:\Users\haas1\programming\navigation_app\.worktrees\panel-rows\build\` is the
+lane's own spike build: tell Daniel it is closing (he may be using it), then
+`Stop-Process -Id <Id> -Confirm:$false`. **Any other copy: ask Daniel before
+stopping it.** Re-run the command; expected: no output.
+
+- [ ] **Step 2: Check the mock rig**
+
+```bash
+curl -s http://127.0.0.1:8080/state | head -c 300
+```
+
+Expected: JSON. If the connection is refused, start it in the background from
+the worktree: `python tools/mock_server/run.py`. A freshly started rig's
+cameras hold presets 0–9 only; before pressing camera buttons in Task 5, store
+10–99 on each camera:
+
+```bash
+for ip in 127.0.0.2 127.0.0.3 127.0.0.4; do
+  for n in $(seq 10 99); do
+    curl -s "http://$ip/cgi-bin/aw_ptz?cmd=%23M$n&res=1" >/dev/null
+  done
+done
+```
+
+Do not start a second rig if one answers.
+
+---
+
 ### Task 1: `rows` on `OperatorProfile`, validated eagerly
 
 **Test-policy class:** 1 trust contract (AC1, AC2) — a lost or silently
-corrupted layout is "a configuration that took an hour to enter".
+corrupted layout is "a configuration that took an hour to enter". The `items`
+half closes an existing hole (lazy `.cast<int>()`), so that part is a **bug
+fix: failing repro test first** (Step 0), then the code.
+
+- [ ] **Step 0: Failing repro for the `items` hole** — in
+  `test/config_bundle_test.dart` add imports `import 'dart:convert';` and
+  `import 'package:navigation_app/services/backup/app_fault.dart';`, add the
+  `_bundleWithOperator` helper from Step 3 above `void main()`, and this test
+  at the end of `main()`:
+
+```dart
+  test('rejects an operator whose items hold a non-integer (repro)', () {
+    expect(
+      () => ConfigBundle.parse(_bundleWithOperator({
+        'id': 'x',
+        'name': 'X',
+        'items': {
+          'k': ['oops'],
+        },
+      })),
+      throwsA(isA<AppFault>()),
+    );
+  });
+```
+
+Run: `flutter test test/config_bundle_test.dart --plain-name "(repro)"`
+Expected: **FAIL** — `Expected: throws <Instance of 'AppFault'>`, `Actual: <Closure ...>` / "returned normally". That is the lazy cast letting
+`"oops"` through. Then delete this test (the `rejects: items element a
+string` case in Step 3 replaces it) and implement Step 1.
 
 **Files:**
 - Modify: `lib/models/operator_profile.dart` (whole class body, lines 1–41)
@@ -150,7 +222,8 @@ class OperatorProfile {
 Note: `jsonDecode` turns `1.0` into a `double`, so `e is int` rejects it —
 that is the AC2 "double" case.
 
-- [ ] **Step 2: Write the AC1 model + store tests** — append inside `group('OperatorProfile — serialisation', ...)` in `test/operator_store_test.dart`:
+- [ ] **Step 2: Write the AC1 model + store tests** — add
+  `import 'dart:convert';` to `test/operator_store_test.dart`, then append inside `group('OperatorProfile — serialisation', ...)` in `test/operator_store_test.dart`:
 
 ```dart
     test('rows round-trip through toJson/fromJson as golden JSON', () {
@@ -182,13 +255,12 @@ that is the AC2 "double" case.
       expect(OperatorProfile.fromJson(json).rows, op.rows);
     });
 
-    test('a profile without rows serializes exactly as before', () {
+    test('a profile without rows serializes byte-identically to before', () {
+      // These bytes feed the backup content hash: a change here would make
+      // every existing backup look modified.
       const op = OperatorProfile(id: 'abc', name: 'Sound', items: {'k': [1]});
-      expect(op.toJson(), {
-        'id': 'abc',
-        'name': 'Sound',
-        'items': {'k': [1]},
-      });
+      expect(jsonEncode(op.toJson()),
+          '{"id":"abc","name":"Sound","items":{"k":[1]}}');
     });
 
     test('copyWith carries rows when not overridden', () {
@@ -220,7 +292,7 @@ and append inside `group('OperatorStore — operators', ...)`:
     });
 ```
 
-- [ ] **Step 3: Write the AC1 bundle round-trip and AC2 malformed tests** — in `test/config_bundle_test.dart` add imports `import 'dart:convert';`, `import 'package:navigation_app/models/operator_profile.dart';`, `import 'package:navigation_app/services/backup/app_fault.dart';`, then add above `void main()`:
+- [ ] **Step 3: Write the AC1 bundle round-trip and AC2 malformed tests** — in `test/config_bundle_test.dart` add `import 'package:navigation_app/models/operator_profile.dart';` (`dart:convert`, `app_fault.dart` and this helper were added in Step 0; keep the helper, it sits above `void main()`):
 
 ```dart
 String _bundleWithOperator(Map<String, dynamic> op) => jsonEncode({
@@ -343,14 +415,11 @@ Run: `flutter test test/operator_store_test.dart test/config_bundle_test.dart --
 Expected: `All tests passed!`, with all 7 `rejects:` cases and the control case
 listed in the output.
 
-Then prove the `items` rejection is new, not vacuous (do not use `git stash` —
-the stash stack is shared across worktrees): temporarily replace `_intList(v, 'items.$k')` with
-`(v as List<dynamic>).cast<int>()` in `fromJson`, run
-`flutter test test/config_bundle_test.dart --plain-name "items element a string"`
-→ expect it to **fail** (lazy cast parses), then restore the line and re-run
-→ pass. `git diff lib/models/operator_profile.dart` must match Step 1 exactly afterwards.
-
 - [ ] **Step 5: Run the rest of the suite that touches operators**
+
+Precondition: `Get-Process navigation_app -ErrorAction SilentlyContinue`
+returns nothing (Task 0) — otherwise `test/backup/startup_test.dart` fails on
+the single-instance lock, not on this change.
 
 Run: `flutter test test/operator_panel_test.dart test/operator_manager_dialog_test.dart test/operator_settings_propagation_test.dart test/settings_dialog_test.dart test/multi_device_control_page_test.dart test/backup`
 Expected: `All tests passed!` (proves existing `const OperatorProfile(...)` callers and backup hashing still work).
@@ -631,13 +700,16 @@ verification of the files (AC7); no unit test of it.
 //   flutter test tools/panel_layout/check_layout_file_test.dart \
 //     --dart-define=LAYOUT_FILE=C:/Users/me/Downloads/nav_config_x.json
 //
-// Passes only if the app's own import check accepts the file, every layout is
-// keyed to this file's switcher (a layout keyed to another address silently
-// does nothing), and every button in a layout is ticked for that operator.
+// Passes only if the app's own import check accepts the file and every layout
+// will actually show: keyed to this file's switcher (a layout keyed to another
+// address silently does nothing), every button ticked for that operator and
+// not hidden for everyone, and no row wider than the panel's 5 columns.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:navigation_app/services/config_bundle.dart';
+
+const _maxRowWidth = 5; // OperatorPanel's maxCols
 
 void main() {
   const path = String.fromEnvironment('LAYOUT_FILE');
@@ -646,6 +718,11 @@ void main() {
     expect(path, isNotEmpty, reason: 'pass --dart-define=LAYOUT_FILE=<path>');
     final bundle = ConfigBundle.parse(File(path).readAsStringSync());
     final rolandKey = 'roland_${bundle.rolandIp}';
+    final names = bundle.presetNames[rolandKey] ?? const <String, String>{};
+    final hidden = {
+      for (final e in (bundle.visibilities[rolandKey] ?? const {}).entries)
+        if (e.value == 'hidden' || e.value == 'hide') int.parse(e.key),
+    };
     final ops = bundle.operators ?? const [];
     expect(ops.where((o) => o.rows.isNotEmpty), isNotEmpty,
         reason: 'no operator in $path has a layout');
@@ -658,17 +735,26 @@ void main() {
         final ticked = op.items[entry.key];
         expect(ticked, isNotNull,
             reason: '${op.name}: has a layout but no ticked list for ${entry.key}');
-        for (final i in entry.value.expand((r) => r)) {
-          expect(ticked, contains(i),
-              reason: '${op.name}: layout button $i is not ticked');
+        for (final row in entry.value) {
+          expect(row.length, lessThanOrEqualTo(_maxRowWidth),
+              reason: '${op.name}: row $row is wider than $_maxRowWidth');
+          for (final i in row) {
+            expect(ticked, contains(i),
+                reason: '${op.name}: layout button $i is not ticked');
+            expect(hidden, isNot(contains(i)),
+                reason: '${op.name}: layout button $i is hidden for everyone');
+          }
+          // ignore: avoid_print
+          print('${op.name} | ${row.map((i) => names['$i'] ?? 'M$i').join(' · ')}');
         }
       }
-      // ignore: avoid_print
-      print('${op.id} "${op.name}": rows ${op.rows}');
     }
   });
 }
 ```
+
+The printed rows show each button's label, so the receipt itself shows row 1
+of Advanced reads `Cam 1 · Cam 1 + pip Cam 2 · …`.
 
 - [ ] **Step 2: Write the one-off generator** in the scratchpad (not committed; it embeds Daniel's addresses):
 
@@ -724,25 +810,52 @@ Expected: `wrote ... and ...`, no `AssertionError`.
 - [ ] **Step 4: Run the check on both files and keep the output**
 
 ```bash
-mkdir -p docs/superpowers/lanes/panel-row-layout/receipts
+set -o pipefail
+R=docs/superpowers/lanes/panel-row-layout/receipts
+mkdir -p "$R"
+: > "$R/check-output.txt"
 for f in nav_config_20261228_panel-rows.json nav_config_20261228_panel-rows_RIG-PRACTICE-ONLY.json; do
-  echo "== $f"
+  echo "== $f" | tee -a "$R/check-output.txt"
   flutter test tools/panel_layout/check_layout_file_test.dart \
-    --dart-define=LAYOUT_FILE=C:/Users/haas1/Downloads/$f 2>&1 | grep -v '^\s*$'
-done | tee docs/superpowers/lanes/panel-row-layout/receipts/check-output.txt
+    --dart-define=LAYOUT_FILE=C:/Users/haas1/Downloads/$f 2>&1 \
+    | grep -E ' \| |All tests passed!|Some tests failed|reason|Expected' \
+    | tee -a "$R/check-output.txt"
+done
+grep -c 'All tests passed!' "$R/check-output.txt"
 ```
-Expected: for each file, two `rows` lines with the exact AC7 arrays, keyed
-`roland_10.0.1.20` (prod) / `roland_127.0.0.1` (rig), then `All tests passed!`.
-The receipt holds only ids, operator names and macro numbers — no people data.
+Expected: final count `2`. Per file, 8 labelled rows: `Basic | Cam 1 · Cam 2 ·
+Cam 3 · PC`, `Basic | PC + pip Cam 1 · PC + pip Cam 2 · PC + pip Cam 3`,
+`Basic | Welcome · End`, then Advanced's five rows (`Cam 1 · Cam 1 + pip Cam 2
+· Cam 1 + pip Cam 3 · Cam 1 + pip PC`, the same for Cam 2 and Cam 3, `PC · PC +
+pip Cam 1 · …`, `Welcome · End`). **Read the receipt** — a count of 2 with the
+wrong labels is still a failure. The receipt holds operator names and macro
+labels only, no people data.
 
-- [ ] **Step 5: Prove the check can fail** — run it once against Daniel's
-original export (no `rows`):
+- [ ] **Step 5: Prove the check can fail, twice**
+
+(a) No layout — Daniel's original export:
 
 ```bash
 flutter test tools/panel_layout/check_layout_file_test.dart \
-  --dart-define=LAYOUT_FILE=C:/Users/haas1/Downloads/nav_config_20261220T135740Z.json 2>&1 | tail -3
+  --dart-define=LAYOUT_FILE=C:/Users/haas1/Downloads/nav_config_20261220T135740Z.json 2>&1 \
+  | grep -E "no operator|Some tests failed|Failing"
 ```
-Expected: `Some tests failed.` with reason `no operator in ... has a layout`.
+Expected: a line containing `no operator in` … `has a layout`.
+
+(b) Layout keyed to the wrong switcher — a scratch copy of the rig file with
+`rolandIp` changed (so its `roland_127.0.0.1` layouts no longer match):
+
+```bash
+S="C:/Users/haas1/AppData/Local/Temp/claude/s/652092808415/scratchpad"
+python -I -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); d['rolandIp']='127.0.0.9'; json.dump(d,open(sys.argv[2],'w',encoding='utf-8'))" \
+  "C:/Users/haas1/Downloads/nav_config_20261228_panel-rows_RIG-PRACTICE-ONLY.json" "$S/wrong-key.json"
+flutter test tools/panel_layout/check_layout_file_test.dart \
+  --dart-define=LAYOUT_FILE=$S/wrong-key.json 2>&1 \
+  | grep -E "is not this|Some tests failed|Failing"
+rm "$S/wrong-key.json"
+```
+Expected: a line containing `is not this file's switcher`. Append both outputs
+to `receipts/check-output.txt` under `== negative runs`.
 
 - [ ] **Step 6: Commit** (script + receipt only)
 
@@ -838,18 +951,22 @@ Run: `flutter test test/operator_panel_test.dart test/multi_device_control_page_
 
 - [ ] **Step 3: Launch against the mock rig**
 
-The mock rig is already running (background task `bevuv2mpr`; inspector
-<http://127.0.0.1:8080>); do not start a second one. Its cameras hold presets
-0–99 only until it restarts — if it was restarted, re-store 10–99 before
-pressing camera buttons. Stop the old spike build (background task
-`bvwuzmnvy`, which this lane started) with TaskStop, confirm no
-`navigation_app.exe` remains (`Get-Process navigation_app -ErrorAction SilentlyContinue`),
-then from the worktree:
+Re-run Task 0 (no `navigation_app` process; rig answers on
+<http://127.0.0.1:8080/state>; camera presets 10–99 stored if the rig was
+restarted). Then from the worktree:
 
 Run (background): `flutter run -d windows --dart-define=MOCK_RIG=true`
 Expected: app window up; inspector `/state` shows clients connected.
 
-- [ ] **Step 4: Import the rig file** — Settings → Import Configuration →
+- [ ] **Step 4: Import the rig file**
+
+Pre-check first: this machine must not be linked to a Drive backup — MOCK_RIG
+does not isolate backups, and an import of loopback addresses would sync to
+whatever folder is linked. Open Settings and confirm there is no linked Drive
+backup (`shot` and look); `%APPDATA%\com.example\Production Control\shared_preferences.json`
+must hold no `backup_target_identity` key (`lib/services/backup/backup_pointer.dart:11`; prefs keys carry a `flutter.` prefix). If it is linked, **stop and ask Daniel**.
+
+Then Settings → Import Configuration →
 `C:\Users\haas1\Downloads\nav_config_20261228_panel-rows_RIG-PRACTICE-ONLY.json`.
 Drive it with `tools/mock_server/drive_windows_app.ps1` (`click`, `type`,
 `key ENTER`); take a `shot` after every action and look at it. If the native
@@ -884,11 +1001,15 @@ Screenshots show button labels only (macro names), no people data.
 
 **Test-policy class:** — (verification).
 
+- [ ] Stop the Task 5 dev app first (by PID, path under this worktree's `build\`); `Get-Process navigation_app -ErrorAction SilentlyContinue` returns nothing. Every test run below needs the single-instance lock free.
 - [ ] `flutter analyze` → `No issues found!`
 - [ ] `flutter test` → `All tests passed!` (record the count)
-- [ ] `flutter test integration_test/app_test.dart -d windows`, then `flutter test integration_test/ipad_layout_test.dart -d windows` — each alone → pass. The running dev app must be stopped first if it holds the single-instance lock.
+- [ ] `flutter test integration_test/app_test.dart -d windows`, then `flutter test integration_test/ipad_layout_test.dart -d windows` — each alone → pass.
 - [ ] Update `progress.md` (steps 6–9 with receipts) and add `## Limitations` naming every AC not fully met, or stating there are none.
-- [ ] Commit `progress.md` (guarded staging). Hand to Daniel with the **ship gate** in plain words: every computer on the same Drive backup gets the new build **before** `nav_config_20261228_panel-rows.json` is imported on prod. No push, no merge.
+- [ ] Commit `progress.md` (guarded staging). No push, no merge.
+- [ ] Hand to Daniel, in plain words, with two prod instructions:
+  1. **Ship gate:** every computer and iPad that backs up to the same Drive folder gets the new build **before** the layout file is imported on prod.
+  2. **Fresh export first:** importing replaces *everything* (people, positions, services, names, visibility), and the deliverable is built from the Dec 20 export. Before importing on prod, Daniel exports prod's current config and sends it over. The executor compares it with `nav_config_20261228_panel-rows.json` section by section — counts and ids only, never names — and if anything other than operators, Roland preset names and Roland visibility differs, regenerates the deliverable from the fresh export (re-applying the operators, the pip names, the 21/22 visibility fix and the rows) and re-runs Task 4's check, or stops and asks.
 
 ## Spec coverage
 
@@ -896,7 +1017,7 @@ Screenshots show button labels only (macro names), no people data.
 |---|---|
 | Persisted shape, default, omit-when-empty, eager validation, copyWith | 1 |
 | No new store; journal/hash/diff pick it up | 1 Step 5 (`test/backup` run) |
-| Ship gate | 6 (hand-off) |
+| Ship gate | 6 (hand-off, item 1) |
 | Display rule steps 1–4 | 3 |
 | Rendering: width from `cols`, height unchanged, centered, scroll | 5 |
 | No layout ⇒ today's flow | 5 Step 2 + `camera-flow.png` |
@@ -904,3 +1025,18 @@ Screenshots show button labels only (macro names), no people data.
 | AC1 / AC2 / AC3 / AC4 | 1 / 1 / 2 / 3 |
 | AC5 / AC6 | 5 |
 | AC7 | 4 |
+
+## Revision log
+
+Plan reviewers R1, R2: cold Claude subagents, 2026-12-28 (same-family exception, `progress.md`). R1 `BLOCKERS: 0`, R2 `BLOCKERS: 0`. Both: no simpler approach; spec covered end to end.
+
+- R1 MAJOR — any running copy of the app holds the single-instance lock, so `test/backup` and full `flutter test` fail (R1 reproduced `+988 -4`). **Fixed**: Task 0 preflight; precondition on Task 1 Step 5 and Task 6. Receipt: `single_instance.dart:19-21`; spike exe PID 18900 under this worktree's `build\`.
+- R1 MAJOR + R2 MINOR — Task 5 named background task ids from the planning session. **Fixed**: process found by path, rig by `curl`; start command and preset-store loop given.
+- R2 MAJOR — the prod deliverable is built from the Dec 20 export and import replaces everything. **Fixed**: Task 6 hand-off item 2 (fresh export, compare, regenerate). Spec AC7 source wording corrected.
+- R2 "better result" — write `schemaVersion: 2` when rows exist so an older build refuses loudly instead of stripping rows. **Not taken in this plan**: changes the approved spec and the backup contract; put to Daniel.
+- R1 MINOR — Task 1 code before tests, but the `items` half is a bug fix. **Fixed**: Step 0 failing repro; edit-and-restore mutation step removed.
+- R1 MINOR — "golden" no-rows test compared Maps. **Fixed**: compares `jsonEncode` bytes.
+- R1 MINOR + R2 MINOR 3 — check loop swallowed exit codes; negative run grepped the wrong text; wrong-key check never shown failing. **Fixed**: `pipefail`, `grep -c` = 2, two negative runs with reason greps.
+- R2 MINOR — a hidden layout button passes the check but never shows; rows wider than 5 not caught. **Fixed**: check asserts not hidden and width ≤ 5, prints labelled rows.
+- R2 MINOR — importing on a Drive-linked dev machine would sync loopback addresses. **Fixed**: Task 5 Step 4 pre-check. Receipt (R2): no backup target keys in this machine's prefs today.
+- R2 MINOR — iPads. **Fixed**: ship gate says "computer and iPad".
