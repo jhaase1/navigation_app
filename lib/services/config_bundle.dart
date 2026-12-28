@@ -25,7 +25,17 @@ class ConfigBundle {
   /// Schema version of the source document.
   final int schemaVersion;
 
-  static const int currentSchemaVersion = 1;
+  static const int currentSchemaVersion = 2;
+
+  /// The schema this content is written at: 2 only when it holds something
+  /// schema 1 cannot carry. Content from before framings is written exactly
+  /// as it always was, so its hash (and every machine's clean/dirty state)
+  /// is unchanged until a framing exists.
+  int get writtenSchemaVersion =>
+      positions.any((p) => p.framings.isNotEmpty) ||
+              services.any((s) => s.steps.any((st) => st.type == StepType.framing))
+          ? 2
+          : 1;
 
   final List<Position> positions;
   final List<Person> people;
@@ -61,7 +71,7 @@ class ConfigBundle {
   });
 
   Map<String, dynamic> toJson() => {
-        'schemaVersion': currentSchemaVersion,
+        'schemaVersion': writtenSchemaVersion,
         'positions': positions.map((p) => p.toJson()).toList(),
         'people': people.map((p) => p.toJson()).toList(),
         'services': services.map((s) => s.toJson()).toList(),
@@ -92,7 +102,7 @@ class ConfigBundle {
           '(schema $version, this build understands $currentSchemaVersion). '
           'Update the app to sync.');
     }
-    if (version != currentSchemaVersion) {
+    if (version < 1) {
       bad('schemaVersion $version is not a schema this app has ever written');
     }
 
@@ -227,6 +237,8 @@ class ConfigBundle {
     final operators = await OperatorStore.loadAll();
 
     return ConfigBundle(
+      // The source of a live bundle is this build; what it is WRITTEN at is
+      // writtenSchemaVersion.
       schemaVersion: currentSchemaVersion,
       positions: results[0] as List<Position>,
       people: results[1] as List<Person>,

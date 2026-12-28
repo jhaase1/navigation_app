@@ -387,4 +387,68 @@ void main() {
     expect(await ConfigMutationNotifier.instance.isDirty(), isTrue,
         reason: 'the surviving edit must not be falsely marked synced');
   });
+
+  test('an older-schema descendant is not auto-applied over local framings',
+      () async {
+    // The upgraded Mac pushed framings (v2). The un-upgraded iPad resolved a
+    // conflict with "keep mine", appending its v1 body as a child of that
+    // revision. Applying it here would silently delete the framings.
+    final framed = {
+      ...doc('base'),
+      'schemaVersion': 2,
+      'positions': [
+        {
+          'id': 'base',
+          'name': 'base',
+          'framings': [
+            {
+              'id': 'f1',
+              'name': 'Full choir',
+              'presets': {'10.0.1.12': 6}
+            }
+          ],
+        }
+      ],
+    };
+    final base = await remotePut(framed);
+    await BackupPointer.save(
+        revisionId: base.id,
+        recordedHash: canonicalHash(framed),
+        targetIdentity: identity);
+    await remotePut(doc('next'), parent: base.id);
+
+    final r = await service(framed).pull();
+
+    expect(r.outcome, PullOutcome.conflict);
+    expect(await PositionStore.loadAll(), isEmpty,
+        reason: 'the v1 body must not reach the stores');
+    expect((await BackupPointer.load()).revisionId, base.id);
+  });
+
+  for (final (label, body) in <(String, Map<String, dynamic>)>[
+    (
+      'malformed framings',
+      {
+        ...doc('next'),
+        'positions': [
+          {'id': 'next', 'name': 'next', 'framings': 'nope'}
+        ],
+      }
+    ),
+    ('a newer schema', {...doc('next'), 'schemaVersion': 3}),
+  ]) {
+    test('a head with $label is refused and applies nothing', () async {
+      await PositionStore.saveAll([Position(id: 'keep', name: 'Ambo')]);
+      final base = await remotePut(doc('base'));
+      await BackupPointer.save(
+          revisionId: base.id,
+          recordedHash: canonicalHash(doc('base')),
+          targetIdentity: identity);
+      await remotePut(body, parent: base.id);
+
+      await expectLater(
+          service(doc('base')).pull(), throwsA(isA<AppFault>()));
+      expect((await PositionStore.loadAll()).single.id, 'keep');
+    });
+  }
 }

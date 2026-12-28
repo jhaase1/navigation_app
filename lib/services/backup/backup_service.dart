@@ -211,6 +211,7 @@ class BackupService {
         expectedLocalHash: localHash,
         expectedGeneration: localGeneration,
         operation: 'pull',
+        minSchemaVersion: (localBundle['schemaVersion'] as num?)?.toInt(),
       );
       return PullResult(
         applied ? PullOutcome.applied : PullOutcome.conflict,
@@ -267,12 +268,20 @@ class BackupService {
     required String expectedLocalHash,
     required int expectedGeneration,
     required String operation,
+    int? minSchemaVersion,
   }) async {
     final raw = await target.fetch(revision);
     final decoded = _decodeRevision(revision, raw, operation: operation);
 
     // Throws AppFault on anything malformed, before a single store is touched.
     final bundle = ConfigBundle.fromJsonValidated(decoded);
+    // A head written at a lower schema than local content needs came from a
+    // build that cannot carry that content (an old machine's "keep mine").
+    // Applying it would silently drop what it cannot express. Not applied:
+    // the caller reports a conflict, where the operator chooses.
+    if (minSchemaVersion != null && bundle.schemaVersion < minSchemaVersion) {
+      return false;
+    }
     return ConfigMutationNotifier.instance.runExclusive(() async {
       final currentGeneration =
           await ConfigMutationNotifier.instance.generation();

@@ -99,6 +99,17 @@ class _ServiceTabState extends State<ServiceTab> {
   // LineupStore so the day's lineup outlives this widget
   final Map<String, String?> _participantAssignments = {};
 
+  // positionId → framingId picked for this service; kept in LineupStore with
+  // the cast, under the same lease. No entry means no pick: framing cues for
+  // that spot fail rather than guess.
+  final Map<String, String?> _framingPicks = {};
+
+  /// Clears everything that is day-of state for the selected service.
+  void _clearDayOf() {
+    _participantAssignments.clear();
+    _framingPicks.clear();
+  }
+
   // A remembered service whose id has not yet appeared in widget.services
   // (the page loads services asynchronously).
   String? _pendingServiceId;
@@ -131,7 +142,7 @@ class _ServiceTabState extends State<ServiceTab> {
   /// off. Drop the copy shown here too, or it would outlive the one deleted.
   void _onLineupExpired() {
     if (!mounted) return;
-    setState(_participantAssignments.clear);
+    setState(_clearDayOf);
   }
 
   Future<void> _restoreSelection() async {
@@ -153,7 +164,7 @@ class _ServiceTabState extends State<ServiceTab> {
       // onto a cue in this one.
       _cueStates.clear();
       _cueGeneration++;
-      _participantAssignments.clear();
+      _clearDayOf();
     });
     LineupStore.saveSelectedServiceId(id);
     if (id != null) _loadLineup(id);
@@ -161,11 +172,15 @@ class _ServiceTabState extends State<ServiceTab> {
 
   Future<void> _loadLineup(String serviceId) async {
     final saved = await LineupStore.load(serviceId);
+    final picks = await LineupStore.loadFramings(serviceId);
     if (!mounted || _selectedServiceId != serviceId) return;
     // Anything the operator picked while this was loading wins.
     setState(() {
       for (final e in saved.entries) {
         _participantAssignments.putIfAbsent(e.key, () => e.value);
+      }
+      for (final e in picks.entries) {
+        _framingPicks.putIfAbsent(e.key, () => e.value);
       }
     });
   }
@@ -182,12 +197,40 @@ class _ServiceTabState extends State<ServiceTab> {
     await LineupStore.save(serviceId, Map.of(_participantAssignments));
   }
 
+  Future<void> _pickFraming(String positionId, String? framingId) async {
+    final serviceId = _selectedServiceId;
+    if (serviceId == null) return;
+    // Renew first, as [_assign] does, so a save on a lapsed lineup cannot
+    // give yesterday's cast and picks a fresh lease.
+    await _renewLineup();
+    if (!mounted || _selectedServiceId != serviceId) return;
+    setState(() => _framingPicks[positionId] = framingId);
+    await LineupStore.saveFramings(serviceId, Map.of(_framingPicks));
+  }
+
+  /// Framed spots (spots with framings) the selected service's cues use, in
+  /// the order of [ServiceTab.positions].
+  List<Position> get _referencedFramedPositions {
+    final ids = _flatSteps
+        .where((s) => s.type == StepType.framing && s.positionId != null)
+        .map((s) => s.positionId!)
+        .toSet();
+    return widget.positions
+        .where((p) => ids.contains(p.id) && p.framings.isNotEmpty)
+        .toList();
+  }
+
+  /// The framing picked for [position], or null if none is picked or the
+  /// pick names a framing that has since been deleted.
+  Framing? _pickedFraming(Position position) =>
+      position.framingById(_framingPicks[position.id]);
+
   /// Renews the stored lineup and, if it had lapsed, drops the copy shown
   /// here. [LineupStore.expirations] only fires when renewal itself deleted
   /// something, so a lapse another call already cleaned up is caught here.
   Future<void> _renewLineup() async {
     if (await LineupStore.renew()) return;
-    if (mounted) setState(_participantAssignments.clear);
+    if (mounted) setState(_clearDayOf);
   }
 
   String get _rolandKey => 'roland_${widget.rolandIpController?.text ?? ''}';
@@ -289,7 +332,7 @@ class _ServiceTabState extends State<ServiceTab> {
       _currentStepIndex = null;
       _cueStates.clear();
       _cueGeneration++;
-      _participantAssignments.clear();
+      _clearDayOf();
     }
     final pending = _pendingServiceId;
     if (pending != null && widget.services.any((s) => s.id == pending)) {
@@ -336,6 +379,7 @@ class _ServiceTabState extends State<ServiceTab> {
         StepType.ministry => await _fireMinistryStep(s),
         StepType.macro => await _fireMacroStep(s),
         StepType.shot => await _fireShotStep(s),
+        StepType.framing => await _fireFramingStep(s),
         StepType.block => true, // already flattened; should never appear
       };
     } finally {
@@ -468,6 +512,56 @@ class _ServiceTabState extends State<ServiceTab> {
     }
   }
 
+  Future<bool> _fireFramingStep(_FlatStep s) async {
+    // Renew first, as the ministry path does: a lapsed lineup still on
+    // screen must not fire yesterday's pick.
+    final serviceId = _selectedServiceId;
+    await _renewLineup();
+    if (!mounted || _selectedServiceId != serviceId) return false;
+    final position = s.positionId == null
+        ? null
+        : widget.positions.where((p) => p.id == s.positionId).firstOrNull;
+    if (position == null || position.framings.isEmpty) {
+      _fail('Missing framing spot');
+      return false;
+    }
+    final framing = _pickedFraming(position);
+    if (framing == null) {
+      _fail('No framing picked for "${position.name}" for this service');
+      return false;
+    }
+    if (s.cameraIp == null) {
+      _fail('${position.name} framing cue has no camera set');
+      return false;
+    }
+    final camera = widget.cameras
+        .where((c) => c.ipController.text == s.cameraIp)
+        .firstOrNull;
+    if (camera == null) {
+      _fail('Camera not found (${s.cameraIp})');
+      return false;
+    }
+    final preset = framing.presets[camera.ipController.text];
+    if (preset == null) {
+      _fail(
+          '${position.name} · ${framing.name} has no preset for ${camera.name}');
+      return false;
+    }
+    if (!camera.isConnected.value || camera.service == null) {
+      _fail('${camera.name} not connected');
+      return false;
+    }
+    try {
+      final response = await camera.service!.recallPreset(preset);
+      widget.onResponse(
+          '${position.name} (${framing.name}) → ${camera.name}: $response');
+      return true;
+    } catch (e) {
+      _fail('Error: $e');
+      return false;
+    }
+  }
+
   void _goNext() {
     final flat = _flatSteps;
     if (flat.isEmpty) return;
@@ -513,6 +607,9 @@ class _ServiceTabState extends State<ServiceTab> {
 
         if (service != null && _referencedParticipantIds.isNotEmpty)
           _buildParticipantAssignmentPanel(),
+
+        if (service != null && _referencedFramedPositions.isNotEmpty)
+          _buildFramingPanel(),
 
         Expanded(
           child: service == null
@@ -675,6 +772,73 @@ class _ServiceTabState extends State<ServiceTab> {
     );
   }
 
+  Widget _buildFramingPanel() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text("Today's framing",
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+          const SizedBox(height: 8),
+          for (final p in _referencedFramedPositions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 90,
+                    child: Text(p.name, style: const TextStyle(fontSize: 13)),
+                  ),
+                  Expanded(
+                    child: InputDecorator(
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String?>(
+                          key: ValueKey('framing-${p.id}'),
+                          // A pick naming a deleted framing shows as no
+                          // pick; a value with no matching item would throw.
+                          value: _pickedFraming(p)?.id,
+                          isDense: true,
+                          isExpanded: true,
+                          hint: const Text('— pick —',
+                              style:
+                                  TextStyle(color: Colors.grey, fontSize: 13)),
+                          items: [
+                            const DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('— pick —',
+                                  style: TextStyle(color: Colors.grey)),
+                            ),
+                            for (final f in p.framings)
+                              DropdownMenuItem<String?>(
+                                value: f.id,
+                                child: Text(f.name),
+                              ),
+                          ],
+                          onChanged: (id) => _pickFraming(p.id, id),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildStepTile(_FlatStep s, int index, String cueKey) {
     final isCurrent = _currentStepIndex == index;
     final service = _selectedService;
@@ -748,6 +912,32 @@ class _ServiceTabState extends State<ServiceTab> {
       case StepType.block:
         typeIcon = Icons.subdirectory_arrow_right;
         title += 'Block';
+
+      case StepType.framing:
+        typeIcon = Icons.crop;
+        final position = s.positionId == null
+            ? null
+            : widget.positions
+                .where((p) => p.id == s.positionId)
+                .firstOrNull;
+        final camera = s.cameraIp == null
+            ? null
+            : widget.cameras
+                .where((c) => c.ipController.text == s.cameraIp)
+                .firstOrNull;
+        if (position == null || camera == null || position.framings.isEmpty) {
+          title += 'Framing (not set)';
+          hasWarning = true;
+        } else {
+          title += '${position.name}  ·  ${camera.name}';
+          final framing = _pickedFraming(position);
+          if (framing == null) {
+            subtitle = '${position.name} framing not picked';
+            hasWarning = true;
+          } else {
+            subtitle = framing.name;
+          }
+        }
     }
 
     return Card(

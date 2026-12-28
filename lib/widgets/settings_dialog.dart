@@ -173,7 +173,10 @@ class SettingsDialog extends StatelessWidget {
   void _openPositionManager(BuildContext context) {
     showDialog(
       context: context,
-      builder: (_) => PositionManagerDialog(onSaved: onPositionsChanged),
+      builder: (_) => PositionManagerDialog(
+        cameras: panasonicCameras,
+        onSaved: onPositionsChanged,
+      ),
     );
   }
 

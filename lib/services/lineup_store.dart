@@ -24,6 +24,11 @@ class LineupStore {
   /// JSON object of participantId → personId.
   static const keyPrefix = 'service_lineup_';
 
+  /// Prefix for per-service framing picks: `service_framing_<serviceId>`
+  /// holds a JSON object of positionId → framingId. Same lease and service
+  /// day as the cast: a pick is day-of state, and lapses with the readers.
+  static const framingKeyPrefix = 'service_framing_';
+
   /// The service the Service tab last had selected. Deliberately not under
   /// [keyPrefix], so no service id can collide with it.
   static const selectedServiceKey = 'service_tab_selected_service';
@@ -44,6 +49,8 @@ class LineupStore {
   static final ValueNotifier<int> expirations = ValueNotifier(0);
 
   static String _key(String serviceId) => '$keyPrefix$serviceId';
+
+  static String _framingKey(String serviceId) => '$framingKeyPrefix$serviceId';
 
   // Every operation below checks the lease and changes what is stored
   // without awaiting in between. SharedPreferences updates its in-memory
@@ -83,7 +90,10 @@ class LineupStore {
     if (until is int && _holds(until)) return null;
     final stale = prefs
         .getKeys()
-        .where((k) => k.startsWith(keyPrefix) || k == selectedServiceKey)
+        .where((k) =>
+            k.startsWith(keyPrefix) ||
+            k.startsWith(framingKeyPrefix) ||
+            k == selectedServiceKey)
         .toList();
     final writes = [
       for (final k in stale) prefs.remove(k),
@@ -110,23 +120,30 @@ class LineupStore {
   }
 
   /// Returns participantId → personId for [serviceId]; empty if none saved.
-  static Future<Map<String, String>> load(String serviceId) async {
+  static Future<Map<String, String>> load(String serviceId) =>
+      _loadMap(_key(serviceId));
+
+  /// Returns positionId → framingId for [serviceId]; empty if none saved.
+  static Future<Map<String, String>> loadFramings(String serviceId) =>
+      _loadMap(_framingKey(serviceId));
+
+  static Future<Map<String, String>> _loadMap(String key) async {
     final prefs = await SharedPreferences.getInstance();
     final expired = _expireIfDue(prefs);
     if (expired != null) {
       await Future.wait(expired);
       return {};
     }
-    final raw = prefs.get(_key(serviceId));
+    final raw = prefs.get(key);
     if (raw == null) return {};
-    final lineup = _decode(raw);
-    if (lineup == null) {
-      // Unreadable: open the service with no one assigned rather than
+    final map = _decode(raw);
+    if (map == null) {
+      // Unreadable: open the service with nothing picked rather than
       // throwing on every pick of it, and drop the bad copy.
-      await prefs.remove(_key(serviceId));
+      await prefs.remove(key);
       return {};
     }
-    return lineup;
+    return map;
   }
 
   /// participantId → personId from a stored lineup; null if it is not a
@@ -147,18 +164,26 @@ class LineupStore {
   /// Replaces the lineup for [serviceId]. Unassigned (null) roles are
   /// dropped, and an empty lineup removes the key entirely.
   static Future<void> save(
-      String serviceId, Map<String, String?> assignments) async {
+          String serviceId, Map<String, String?> assignments) =>
+      _saveMap(_key(serviceId), assignments);
+
+  /// Replaces the framing picks for [serviceId], as [save] does the cast.
+  static Future<void> saveFramings(
+          String serviceId, Map<String, String?> picks) =>
+      _saveMap(_framingKey(serviceId), picks);
+
+  static Future<void> _saveMap(String key, Map<String, String?> values) async {
     final prefs = await SharedPreferences.getInstance();
-    final assigned = {
-      for (final e in assignments.entries)
+    final kept = {
+      for (final e in values.entries)
         if (e.value != null) e.key: e.value!,
     };
     await Future.wait([
       ...?_expireIfDue(prefs),
-      if (assigned.isEmpty)
-        prefs.remove(_key(serviceId))
+      if (kept.isEmpty)
+        prefs.remove(key)
       else
-        prefs.setString(_key(serviceId), jsonEncode(assigned)),
+        prefs.setString(key, jsonEncode(kept)),
       _extend(prefs),
     ]);
   }

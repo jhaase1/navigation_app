@@ -165,7 +165,7 @@ void main() {
       expect(json['macroNumber'], 3);
     });
 
-    test('all four StepType values are deserializable', () {
+    test('every StepType value is deserializable', () {
       for (final type in StepType.values) {
         final s = ServiceStep.fromJson({'id': 'z', 'type': type.name});
         expect(s.type, type);

@@ -1,0 +1,10 @@
+{
+ "_about": "Written into the Windows app's shared_preferences.json (flutter.positions, flutter.services) for the 2026-12-26 spike; the PC's own settings were backed up first and restored byte for byte after.",
+ "positions": [{"id": "choir", "name": "Choir", "framings": [
+   {"id": "full", "name": "Full choir", "presets": {"127.0.0.4": 6, "127.0.0.2": 0}},
+   {"id": "bells", "name": "Choir + bells", "presets": {"127.0.0.4": 7, "127.0.0.2": 4}}]}],
+ "services": [{"id": "spike", "name": "Spike: Gloria", "participants": [], "steps": [
+   {"id": "s1", "type": "framing", "positionId": "choir", "cameraIp": "127.0.0.4"},
+   {"id": "s2", "type": "framing", "positionId": "choir", "cameraIp": "127.0.0.2"},
+   {"id": "s3", "type": "macro", "macroNumber": 16}]}]
+}

@@ -1,0 +1,4 @@
+[17:49:09] [PTZ  ] Cam 3 Choir -> preset 6 (Choir)
+[17:49:14] [PTZ  ] Cam 1 House -> preset 0 (Wide)
+[17:49:33] [PTZ  ] Cam 3 Choir -> preset 7 (Congregation)
+[17:49:37] [PTZ  ] Cam 1 House -> preset 4 (Cantor)

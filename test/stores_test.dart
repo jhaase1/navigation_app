@@ -34,6 +34,22 @@ void main() {
       expect(loaded[1].name, 'Pulpit');
     });
 
+    test('framings survive saveAll then loadAll', () async {
+      await PositionStore.saveAll([
+        Position(id: 'choir', name: 'Choir', framings: [
+          Framing(id: 'f1', name: 'Full choir',
+              presets: {'10.0.1.12': 6, '10.0.1.10': 6}),
+          Framing(id: 'f2', name: 'Choir + bells',
+              presets: {'10.0.1.12': 9}),
+        ]),
+      ]);
+
+      final choir = (await PositionStore.loadAll()).single;
+      expect(choir.framings.map((f) => f.name), ['Full choir', 'Choir + bells']);
+      expect(choir.framings.first.presets, {'10.0.1.12': 6, '10.0.1.10': 6});
+      expect(choir.framings.last.presets, {'10.0.1.12': 9});
+    });
+
     test('overwriting with empty list clears stored positions', () async {
       await PositionStore.saveAll([Position(id: '1', name: 'Lectern')]);
       await PositionStore.saveAll([]);

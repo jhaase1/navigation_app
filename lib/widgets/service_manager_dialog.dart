@@ -181,7 +181,18 @@ class _ServiceManagerDialogState extends State<ServiceManagerDialog> {
   }
 
   void _changeStepType(int index, StepType newType) {
-    setState(() => _editingSteps[index].type = newType);
+    setState(() {
+      final s = _editingSteps[index];
+      if (s.type == newType) return;
+      // A framing cue names a framed spot and no role. Carrying a Person
+      // step's spot or role across that boundary leaves a dropdown holding a
+      // value it does not list. Other switches keep their fields, as before.
+      if (s.type == StepType.framing || newType == StepType.framing) {
+        s.positionId = null;
+        s.participantId = null;
+      }
+      s.type = newType;
+    });
   }
 
   void _saveService() {
@@ -194,8 +205,12 @@ class _ServiceManagerDialogState extends State<ServiceManagerDialog> {
         .map((s) => ServiceStep(
               id: s.id,
               type: s.type,
-              participantId: s.participantId,
-              positionId: s.positionId,
+              participantId:
+                  s.type == StepType.ministry ? s.participantId : null,
+              positionId: s.type == StepType.ministry ||
+                      s.type == StepType.framing
+                  ? s.positionId
+                  : null,
               macroNumber: s.type == StepType.macro ? s.macroNumber : null,
               cameraIp: s.cameraIp,
               cameraPresetIndex:
@@ -451,6 +466,9 @@ class _ServiceManagerDialogState extends State<ServiceManagerDialog> {
                       ButtonSegment(
                           value: StepType.block,
                           label: Text('Block')),
+                      ButtonSegment(
+                          value: StepType.framing,
+                          label: Text('Framing')),
                     ],
                     selected: {s.type},
                     onSelectionChanged: (sel) =>
@@ -558,6 +576,46 @@ class _ServiceManagerDialogState extends State<ServiceManagerDialog> {
                     _numberDropdownItems((_) => null, (n) => 'Preset $n'),
                 onChanged: (v) => setState(
                     () => s.cameraPresetIndex = v == null ? null : v - 1),
+              ),
+            ),
+          ],
+        );
+
+      case StepType.framing:
+        final framed =
+            widget.positions.where((p) => p.framings.isNotEmpty).toList();
+        return Row(
+          children: [
+            Expanded(
+              child: _dropdown<String?>(
+                hint: framed.isEmpty ? 'No spots have framings' : 'Spot',
+                value: framed.any((p) => p.id == s.positionId)
+                    ? s.positionId
+                    : null,
+                items: framed
+                    .map((p) => DropdownMenuItem<String?>(
+                          value: p.id,
+                          child: Text(p.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => s.positionId = v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: _dropdown<String?>(
+                hint: 'Camera',
+                value: widget.cameras
+                        .any((c) => c.ipController.text == s.cameraIp)
+                    ? s.cameraIp
+                    : null,
+                items: widget.cameras
+                    .map((c) => DropdownMenuItem<String?>(
+                          value: c.ipController.text,
+                          child: Text(c.name),
+                        ))
+                    .toList(),
+                onChanged: (v) => setState(() => s.cameraIp = v),
               ),
             ),
           ],
