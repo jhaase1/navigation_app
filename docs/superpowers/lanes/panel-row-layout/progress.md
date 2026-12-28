@@ -10,7 +10,7 @@ at `8ec12cc`. Not pushed.
 | 3 Spec | done | `spec.md`; committed `0529339` |
 | 4 Spec review | done | R1 `BLOCKERS: 0`, R2 `BLOCKERS: 1`; exception below |
 | 5 Fold | done | `spec.md` revision log, 12 lines |
-| 6 Plan | — | |
+| 6 Plan | done | `plan.md` |
 | 7 Plan review | — | |
 | 8 Execute | — | |
 | 9 Sweep | — | |
