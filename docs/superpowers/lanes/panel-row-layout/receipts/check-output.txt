@@ -1,0 +1,27 @@
+== nav_config_20261228_panel-rows.json
+Basic | Cam 1 · Cam 2 · Cam 3 · PC
+Basic | PC + pip Cam 1 · PC + pip Cam 2 · PC + pip Cam 3
+Basic | Welcome · End
+Advanced | Cam 1 · Cam 1 + pip Cam 2 · Cam 1 + pip Cam 3 · Cam 1 + pip PC
+Advanced | Cam 2 · Cam 2 + pip Cam 1 · Cam 2 + pip Cam 3 · Cam 2 + pip PC
+Advanced | Cam 3 · Cam 3 + pip Cam 1 · Cam 3 + pip Cam 2 · Cam 3 + pip PC
+Advanced | PC · PC + pip Cam 1 · PC + pip Cam 2 · PC + pip Cam 3
+Advanced | Welcome · End
+00:00 +1: All tests passed!
+== nav_config_20261228_panel-rows_RIG-PRACTICE-ONLY.json
+Basic | Cam 1 · Cam 2 · Cam 3 · PC
+Basic | PC + pip Cam 1 · PC + pip Cam 2 · PC + pip Cam 3
+Basic | Welcome · End
+Advanced | Cam 1 · Cam 1 + pip Cam 2 · Cam 1 + pip Cam 3 · Cam 1 + pip PC
+Advanced | Cam 2 · Cam 2 + pip Cam 1 · Cam 2 + pip Cam 3 · Cam 2 + pip PC
+Advanced | Cam 3 · Cam 3 + pip Cam 1 · Cam 3 + pip Cam 2 · Cam 3 + pip PC
+Advanced | PC · PC + pip Cam 1 · PC + pip Cam 2 · PC + pip Cam 3
+Advanced | Welcome · End
+00:00 +1: All tests passed!
+== negative runs
+-- (a) original Dec 20 export, no layout
+  no operator in nav_config_20261220T135740Z.json has a layout
+00:00 +0 -1: Some tests failed.
+-- (b) rig file with rolandIp changed to 127.0.0.9
+  Basic: layout key roland_127.0.0.1 is not this file's switcher (roland_127.0.0.9)
+00:00 +0 -1: Some tests failed.
