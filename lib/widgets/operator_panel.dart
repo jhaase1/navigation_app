@@ -8,6 +8,7 @@ import '../services/abstract/roland_service_abstract.dart';
 import '../services/preset_name_store.dart';
 import '../services/service_recorder.dart';
 import '../services/visibility_store.dart';
+import '../utils/panel_rows.dart';
 
 class OperatorPanel extends StatefulWidget {
   final OperatorProfile operator;
@@ -290,13 +291,32 @@ class _OperatorPanelState extends State<OperatorPanel> {
                       const spacing = 4.0;
                       const maxCols = 5;
                       const maxRows = 5;
-                      final cols = _optimalCols(
-                        indices.length,
-                        constraints.maxWidth,
-                        constraints.maxHeight,
-                        spacing,
-                      ).clamp(1, maxCols);
-                      final totalRows = (indices.length / cols).ceil();
+                      // An authored layout for this device wins; otherwise
+                      // flow the visible indices into the best-fitting grid.
+                      final arranged = arrangeRows(
+                          widget.operator.rows[device.storageKey], indices);
+                      final int cols;
+                      final List<List<int>> gridRows;
+                      if (arranged != null) {
+                        gridRows = arranged;
+                        cols = arranged.fold<int>(
+                            0, (m, r) => r.length > m ? r.length : m);
+                      } else {
+                        cols = _optimalCols(
+                          indices.length,
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                          spacing,
+                        ).clamp(1, maxCols);
+                        gridRows = [
+                          for (var s = 0; s < indices.length; s += cols)
+                            indices.sublist(
+                                s,
+                                s + cols < indices.length
+                                    ? s + cols
+                                    : indices.length),
+                        ];
+                      }
                       final bw =
                           (constraints.maxWidth - (cols - 1) * spacing) / cols;
                       final bh =
@@ -307,11 +327,8 @@ class _OperatorPanelState extends State<OperatorPanel> {
                         child: SingleChildScrollView(
                           controller: _scrollController,
                           child: Column(
-                            children: List.generate(totalRows, (row) {
-                              final start = row * cols;
-                              final end =
-                                  (start + cols).clamp(0, indices.length);
-                              final rowItems = indices.sublist(start, end);
+                            children: List.generate(gridRows.length, (row) {
+                              final rowItems = gridRows[row];
                               return Padding(
                                 padding:
                                     EdgeInsets.only(top: row == 0 ? 0 : spacing),

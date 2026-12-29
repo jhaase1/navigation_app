@@ -1,9 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:navigation_app/models/height_range.dart';
 import 'package:navigation_app/models/person.dart';
 import 'package:navigation_app/models/position.dart';
 import 'package:navigation_app/models/service.dart';
+import 'package:navigation_app/models/operator_profile.dart';
 import 'package:navigation_app/services/config_bundle.dart';
 import 'package:navigation_app/services/height_range_store.dart';
 import 'package:navigation_app/services/people_store.dart';
@@ -11,6 +14,7 @@ import 'package:navigation_app/services/position_store.dart';
 import 'package:navigation_app/services/service_store.dart';
 import 'package:navigation_app/services/visibility_store.dart';
 import 'package:navigation_app/services/backup/restore_journal.dart';
+import 'package:navigation_app/services/backup/app_fault.dart';
 
 ConfigBundle _full() => ConfigBundle(
       schemaVersion: ConfigBundle.currentSchemaVersion,
@@ -68,6 +72,15 @@ ConfigBundle _full() => ConfigBundle(
         'roland_10.0.1.20': {'1': 'basic', '5': 'hide'},
       },
     );
+
+String _bundleWithOperator(Map<String, dynamic> op) => jsonEncode({
+      'schemaVersion': ConfigBundle.currentSchemaVersion,
+      'positions': [],
+      'people': [],
+      'services': [],
+      'heightRanges': [],
+      'operators': [op],
+    });
 
 void main() {
   group('ConfigBundle — serialisation', () {
@@ -344,6 +357,106 @@ void main() {
       await PositionStore.saveAll(
           [Position(id: 'p1', name: 'Pulpit')]);
       expect(await ConfigBundle.localIsPristine(), isFalse);
+    });
+  });
+
+  group('ConfigBundle — operator rows', () {
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('rows survive export → parse → apply → fromStores', () async {
+      const rows = {
+        'roland_10.0.1.20': [
+          [1, 7, 8, 9],
+          [6, 12, 13, 14],
+          [21, 22],
+        ],
+      };
+      const bundle = ConfigBundle(
+        schemaVersion: ConfigBundle.currentSchemaVersion,
+        positions: [],
+        people: [],
+        services: [],
+        operators: [
+          OperatorProfile(id: 'default', name: 'Basic'),
+          OperatorProfile(
+            id: 'adv',
+            name: 'Advanced',
+            items: {'roland_10.0.1.20': [1, 6, 7, 8, 9, 12, 13, 14, 21, 22]},
+            rows: rows,
+          ),
+        ],
+      );
+      final parsed = ConfigBundle.parse(jsonEncode(bundle.toJson()));
+      await parsed.applyTransactionally();
+      final reloaded = await ConfigBundle.fromStores();
+      final adv = reloaded.operators!.firstWhere((o) => o.id == 'adv');
+      expect(adv.rows, rows);
+      expect(adv.items['roland_10.0.1.20'], [1, 6, 7, 8, 9, 12, 13, 14, 21, 22]);
+    });
+
+    test('a well-formed operator parses (control for the cases below)', () {
+      final b = ConfigBundle.parse(_bundleWithOperator({
+        'id': 'x',
+        'name': 'X',
+        'items': {'k': [1, 2]},
+        'rows': {
+          'k': [
+            [1],
+            [2],
+          ],
+        },
+      }));
+      expect(b.operators!.single.rows['k'], [
+        [1],
+        [2],
+      ]);
+    });
+
+    test('"rows": null parses as no arrangement', () {
+      final b = ConfigBundle.parse(
+          _bundleWithOperator({'id': 'x', 'name': 'X', 'rows': null}));
+      expect(b.operators!.single.rows, isEmpty);
+    });
+
+    final malformed = <String, Map<String, dynamic>>{
+      'rows not a map': {'rows': [[1]]},
+      'rows value not a list': {'rows': {'k': 1}},
+      'row not a list': {'rows': {'k': [1]}},
+      'row element a string': {
+        'rows': {
+          'k': [
+            ['1'],
+          ],
+        },
+      },
+      'row element a double': {
+        'rows': {
+          'k': [
+            [1.5],
+          ],
+        },
+      },
+      'row element null': {
+        'rows': {
+          'k': [
+            [null],
+          ],
+        },
+      },
+      'items element a string': {
+        'items': {
+          'k': ['oops'],
+        },
+      },
+    };
+    malformed.forEach((name, fields) {
+      test('rejects: $name', () {
+        expect(
+          () => ConfigBundle.parse(
+              _bundleWithOperator({'id': 'x', 'name': 'X', ...fields})),
+          throwsA(isA<AppFault>()),
+        );
+      });
     });
   });
 }

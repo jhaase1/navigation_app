@@ -1,0 +1,9 @@
+2026-12-29, Windows debug build (MOCK_RIG=true) of lane commit 16dfad9 + Task 5 panel change, mock rig.
+Import: driven by tools/mock_server/drive_windows_app.ps1 (Settings > Import Configuration, typed the path
+of nav_config_20261228_panel-rows_RIG-PRACTICE-ONLY.json, ENTER, Replace all) -> 'Configuration imported successfully'.
+Pre-check: no backup_target_identity in this machine's prefs (not linked to Drive).
+Presses under Advanced, Roland tab; inspector http://127.0.0.1:8080/state read after each:
+nackCount before: 0
+pressed 'Cam 2' (expect 6) -> lastMacro=6 nackCount=0
+pressed 'Cam 3 + pip PC' (expect 19) -> lastMacro=19 nackCount=0
+pressed 'End' (expect 22) -> lastMacro=22 nackCount=0
